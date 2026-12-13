@@ -56,7 +56,7 @@ partial class Islet
         return title.Text == "Nothing is playing" ? "Islet" : title.Text;
     }
 
-    double PillWidth() { return pillLine.Length > 0 ? LyricPill : Small; }
+    double PillWidth() { return pillLine.Length > 0 && !Docked ? LyricPill : Small; }
 
     void BuildLyrics(Panel page)
     {
@@ -263,13 +263,15 @@ partial class Islet
             words.Children.Add(new TextBlock { Text = host.User + "@" + host.Address, FontSize = 11, Foreground = Dim, TextTrimming = TextTrimming.CharacterEllipsis });
             var row = new DockPanel();
             row.Children.Add(words);
-            var button = Btn(row, () => CopySsh(host));
+            var button = Btn(row, () => ConnectVia(host));
+            button.MouseRightButtonUp += delegate { CopySsh(host); };
             button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             button.MinHeight = 44; button.Margin = new Thickness(3);
-            Label(button, "Copy the ssh command for " + host.Name);
+            Label(button, "Connect to " + host.Name);
+            button.ToolTip = "Click to connect in Azalea. Right-click copies the ssh command.";
             azaleaList.Children.Add(button);
         }
-        Say(hosts.Count > 10 ? "Showing 10 of " + hosts.Count + ". Click one to copy its ssh command." : "Click a server to copy its ssh command.");
+        Say(hosts.Count > 10 ? "Showing 10 of " + hosts.Count + ". Click one to connect." : "Click a server to connect in Azalea.");
     }
 
     void Say(string note) { azaleaNote.Text = note; Refit(); }

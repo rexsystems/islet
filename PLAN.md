@@ -4,7 +4,7 @@ Acum există doar varianta de Windows (C# și WPF). WPF nu rulează în altă pa
 
 ## Ce recomand
 
-- **Desktop (Windows, Linux, macOS):** Rust + Tauri 2, ca la Tarn. Un singur cod de interfață, cu o bucată nativă mică pe fiecare sistem pentru fereastră, muzică și sunet.
+- **Desktop (Windows, Linux, macOS):** Rust, cu o bucată nativă mică pe fiecare sistem pentru fereastră, muzică și sunet. Interfața poate fi Tauri 2 (ca la Tarn) sau GPUI (spre care se mută Azalea și Tarn). Înainte de GPUI trebuie verificat că știe fereastră de tip layer-shell pe Wayland.
 - **Android:** aplicație separată în Kotlin. Insula peste alte aplicații trebuie desenată nativ, un WebView Tauri nu e potrivit pentru asta.
 - **Comun între ele:** dimensiunile, culorile, constantele de arc ale animațiilor, iconițele (ca path SVG, deja în `Icons.cs`), cheile de setări și regulile pentru versuri (`Services.cs`).
 - Varianta de Windows de acum rămâne cea folosită până când cea nouă face tot ce face ea.
@@ -21,6 +21,19 @@ Acum există doar varianta de Windows (C# și WPF). WPF nu rulează în altă pa
 | Pornire la login | gata | fișier autostart | Login Items | repornire după boot |
 
 iPhone nu permite ferestre peste alte aplicații. Acolo se poate doar un Live Activity în Dynamic Island, cu funcții mult mai puține.
+
+## Idei pentru Linux
+
+1. Muzica: MPRIS prin D-Bus (crate `zbus`). Tarn publică deja MPRIS, deci merge din prima.
+2. Fereastra: `wlr-layer-shell` pe KDE, Hyprland și Sway; fereastră override-redirect pe X11; pe GNOME o extensie GNOME Shell.
+3. Sticla: blur făcut de compozitor (KDE, Hyprland) în loc de captură de ecran. Mai ieftin și mereu live.
+4. Volum și egalizator: PipeWire sau PulseAudio.
+5. Modul "în taskbar": modul pentru Waybar și plasmoid pentru KDE.
+6. Scurtătură globală: portalul XDG GlobalShortcuts.
+7. Clipboard: protocolul data-control pe wlroots și KDE, selecțiile X11 în rest.
+8. Pornire la login: fișier în `~/.config/autostart`.
+9. Azalea: comandă `connect <id>` pe socket-ul de instanță unică pe care îl are deja. Ar înlocui și tastarea simulată de pe Windows.
+10. Pachete: AppImage, rpm și deb, ca la Tarn.
 
 ## Etape
 

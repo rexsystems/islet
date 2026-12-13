@@ -14,7 +14,7 @@ partial class Islet
     class Prefs
     {
         public bool Glass = true, Clear = false, CoverColor = true, SongPopup = true, VolumePopup = true,
-            Clipboard = true, Lyrics = true, LyricsInPill = true;
+            Clipboard = true, Lyrics = true, LyricsInPill = true, Screenshots = true, InTaskbar = false;
     }
 
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -86,8 +86,20 @@ partial class Islet
         accent.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(target, TimeSpan.FromMilliseconds(500)));
     }
 
+    // Hiding from captures also lets the glass stay live while the island is open.
+    void ApplyCapture()
+    {
+        var handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        bool hidden = SetWindowDisplayAffinity(handle, prefs.Screenshots ? 0u : 0x11u) && !prefs.Screenshots;
+        glass.Captured = !hidden;
+        if (widget != null)
+            SetWindowDisplayAffinity(new System.Windows.Interop.WindowInteropHelper(widget).Handle, prefs.Screenshots ? 0u : 0x11u);
+    }
+
     void ApplyPrefs()
     {
+        ApplyCapture();
+        EnsureWidget();
         glass.Off = !prefs.Glass;
         glass.Clear = prefs.Clear;
         ApplyAccent();
@@ -112,7 +124,8 @@ partial class Islet
         header.Children.Add(heading);
         settingsPage.Children.Add(header);
 
-        BuildStylePicker();
+        BuildPicker("Liquid glass", "Classic black", () => prefs.Glass, v => prefs.Glass = v);
+        BuildPicker("Top of screen", "In the taskbar", () => !prefs.InTaskbar, v => prefs.InTaskbar = !v);
 
         var switches = new UniformGrid { Columns = 2, Margin = new Thickness(0, 6, 0, 0) };
         Toggle(switches, "Start with Windows", "Open at sign in", StartsWithWindows, SetStartWithWindows);
@@ -123,6 +136,7 @@ partial class Islet
         Toggle(switches, "Clipboard history", "Off also forgets it", () => prefs.Clipboard, v => { prefs.Clipboard = v; ApplyPrefs(); });
         Toggle(switches, "Lyrics", "Sends song to lrclib.net", () => prefs.Lyrics, v => { prefs.Lyrics = v; ApplyPrefs(); });
         Toggle(switches, "Lyrics in the pill", "While closed", () => prefs.LyricsInPill, v => { prefs.LyricsInPill = v; ApplyPrefs(); });
+        Toggle(switches, "Show in screenshots", "Photos and screen share", () => prefs.Screenshots, v => { prefs.Screenshots = v; ApplyPrefs(); });
         settingsPage.Children.Add(switches);
 
         Connection("Tarn", "Like, shuffle, repeat and up next", true);
@@ -133,15 +147,14 @@ partial class Islet
         settingsPage.Children.Add(settingsNote);
     }
 
-    // Two looks: liquid glass, or the solid black of Apple's Dynamic Island.
-    void BuildStylePicker()
+    // Two choices side by side, the chosen one filled with the accent.
+    void BuildPicker(string first, string second, Func<bool> isFirst, Action<bool> setFirst)
     {
-        var row = new UniformGrid { Columns = 2 };
-        Button glassy = null, black = null;
+        var row = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 6) };
+        Button one = null, two = null;
         Action mark = () =>
         {
-            foreach (var pair in new[] { new { Button = glassy, On = prefs.Glass, Name = "Liquid glass" },
-                new { Button = black, On = !prefs.Glass, Name = "Classic black" } })
+            foreach (var pair in new[] { new { Button = one, On = isFirst(), Name = first }, new { Button = two, On = !isFirst(), Name = second } })
             {
                 pair.Button.Background = pair.On ? (Brush)accent : Raised;
                 pair.Button.Foreground = pair.On ? Surface : Ink;
@@ -149,10 +162,10 @@ partial class Islet
                 pair.Button.ToolTip = null;
             }
         };
-        glassy = Btn("Liquid glass", () => { prefs.Glass = true; ApplyPrefs(); mark(); });
-        black = Btn("Classic black", () => { prefs.Glass = false; ApplyPrefs(); mark(); });
-        glassy.Margin = new Thickness(0, 0, 3, 0); black.Margin = new Thickness(3, 0, 0, 0);
-        row.Children.Add(glassy); row.Children.Add(black);
+        one = Btn(first, () => { setFirst(true); ApplyPrefs(); mark(); });
+        two = Btn(second, () => { setFirst(false); ApplyPrefs(); mark(); });
+        one.Margin = new Thickness(0, 0, 3, 0); two.Margin = new Thickness(3, 0, 0, 0);
+        row.Children.Add(one); row.Children.Add(two);
         mark();
         settingsPage.Children.Add(row);
     }

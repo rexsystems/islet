@@ -22,6 +22,8 @@ partial class Islet : Window
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint vk);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool GetCursorPos(out Spot p);
+    [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr h, uint affinity);
+    [DllImport("user32.dll")] static extern bool AddClipboardFormatListener(IntPtr h);
     struct Spot { public int X, Y; }
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
     [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int i, int v);
@@ -39,15 +41,16 @@ partial class Islet : Window
     readonly TextBlock elapsed = Text("0:00", 11, Dim), length = Text("0:00", 11, Dim);
     readonly TextBlock timerText = Text("00:00", 34, Dim), timerNote = Text("Pick a length", 12, Dim), battery = Text("", 12, Dim);
     readonly Grid body = new Grid(), track = new Grid();
-    readonly Border fill = new Border(), shadow = new Border();
+    readonly Border fill = new Border();
     readonly Glass glass = new Glass((int)Wide + 60, 560);
     readonly ScaleTransform bodyScale = new ScaleTransform(1, 1);
     double wide = Small, tall = Bar, wideSpeed, tallSpeed, wideGoal = Small, tallGoal = Bar, openTall = 360;
     bool moving;
     TimeSpan lastStep;
+    Grid root;
     // Banner: the short pop-up for a new song (1) or a volume change (2).
     const int None = 0, Song = 1, Volume = 2;
-    int banner, pulses;
+    int banner, pulses, beats;
     string announced;
     float lastLevel = -1; bool lastMuted; double loudest = 0.02;
     readonly Audio audio = new Audio();
@@ -82,6 +85,8 @@ partial class Islet : Window
         using (new System.Threading.Mutex(true, "Islet.SingleInstance", out first))
         {
             if (!first) return;
+            // Keeps the garbage collector from pausing in the middle of an animation.
+            System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency;
             var w = new Islet();
             if (args.Length > 0 && args[0] == "--open") w.Loaded += delegate { w.OpenFor(3); };
             new Application().Run(w);
@@ -107,11 +112,6 @@ partial class Islet : Window
         shell.Margin = new Thickness(0, 8, 0, 0);
         shell.VerticalAlignment = VerticalAlignment.Top;
         shell.HorizontalAlignment = HorizontalAlignment.Center;
-        // The shadow sits on its own layer: an effect on the island itself would blur its text.
-        shadow.Background = Surface; shadow.CornerRadius = shell.CornerRadius; shadow.Margin = shell.Margin;
-        shadow.Width = Small; shadow.Height = Bar;
-        shadow.VerticalAlignment = VerticalAlignment.Top; shadow.HorizontalAlignment = HorizontalAlignment.Center;
-        shadow.Effect = new DropShadowEffect { BlurRadius = 30, ShadowDepth = 8, Direction = 270, Opacity = 0.4 };
 
         var row = new DockPanel { Height = Bar - 2, Margin = new Thickness(8, 0, 14, 0) };
         top.Children.Add(row);
@@ -144,8 +144,7 @@ partial class Islet : Window
         var layers = new Grid();
         layers.Children.Add(all); layers.Children.Add(song); layers.Children.Add(hud);
         shell.Child = layers;
-        var root = new Grid();
-        root.Children.Add(shadow);
+        root = new Grid();
         root.Children.Add(new Image { Source = glass.Surface, Stretch = Stretch.None,
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top });
         root.Children.Add(shell);
@@ -170,7 +169,7 @@ partial class Islet : Window
         var tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         tick.Tick += delegate { Refresh(); };
         tick.Start();
-        Loaded += delegate { StartGlass(); Paint(); Refresh(); };
+        Loaded += delegate { StartGlass(); Paint(); ReadClipboard(); Refresh(); EnsureWidget(); };
         bannerTimer.Tick += delegate { HideBanner(); };
         pulse.Tick += delegate { Pulse(); };
         pulse.Start();
@@ -181,8 +180,9 @@ partial class Islet : Window
     {
         Spot p;
         if (!GetCursorPos(out p)) return false;
+        if (OverWidget(p.X, p.Y)) return true;
         var at = shell.PointFromScreen(new Point(p.X, p.Y));
-        return at.X >= 0 && at.Y >= -8 && at.X <= shell.ActualWidth && at.Y <= shell.ActualHeight;
+        return root.Visibility == Visibility.Visible && at.X >= 0 && at.Y >= -8 && at.X <= shell.ActualWidth && at.Y <= shell.ActualHeight + 10;
     }
 
     void OpenFor(int seconds)
@@ -318,10 +318,13 @@ partial class Islet : Window
         base.OnSourceInitialized(e);
         var handle = new WindowInteropHelper(this).Handle;
         SetWindowLong(handle, -20, GetWindowLong(handle, -20) | 0x80); // tool window: hidden from Alt+Tab
+        AddClipboardFormatListener(handle);
+        ApplyCapture();
         bool hotkey = RegisterHotKey(handle, 1, 0x0001 | 0x0002, 0x49); // Ctrl+Alt+I
         if (!hotkey) battery.ToolTip = "Ctrl+Alt+I is taken by another app.";
         HwndSource.FromHwnd(handle).AddHook((IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled) =>
         {
+            if (msg == 0x031D) Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(ReadClipboard));
             if (msg == 0x0312)
             {
                 if (expanded) Expand(false);
@@ -343,7 +346,7 @@ partial class Islet : Window
     {
         if (open == expanded) return;
         expanded = open;
-        if (open) { ClearBanner(); FadeIn(top); glass.Open = true; }
+        if (open) { ClearBanner(); FadeIn(top); glass.Open = true; root.Visibility = Visibility.Visible; }
         if (timerEnd == null) glance.Text = Headline();
         if (open) { body.Visibility = Visibility.Visible; watch.Start(); ShowPage(mainPage); openTall = OpenHeight(); PollTarn(); }
         else { watch.Stop(); Keyboard.ClearFocus(); }
@@ -356,6 +359,7 @@ partial class Islet : Window
         wideGoal = w; tallGoal = h;
         if (moving) return;
         moving = true; lastStep = TimeSpan.Zero;
+        body.CacheMode = new BitmapCache();
         CompositionTarget.Rendering += Step;
     }
 
@@ -380,6 +384,7 @@ partial class Islet : Window
         {
             wide = wideGoal; tall = tallGoal; wideSpeed = tallSpeed = 0;
             moving = false;
+            body.CacheMode = null;
             CompositionTarget.Rendering -= Step;
             if (!expanded) { body.Visibility = Visibility.Collapsed; glass.Open = banner != None; }
         }
@@ -391,11 +396,19 @@ partial class Islet : Window
         double w = Math.Max(Small - 20, wide), h = Math.Max(Bar - 4, tall);
         double open = Math.Max(0, Math.Min(1, (h - Bar) / Math.Max(1, openTall - Bar)));
         double corner = Math.Min(h / 2, banner == Song ? 30 : 20 + (prefs.Glass ? 14 : 20) * Math.Min(1, open * 3));
-        shell.CornerRadius = shadow.CornerRadius = new CornerRadius(corner);
-        shell.Width = shadow.Width = w; shell.Height = shadow.Height = h;
+        shell.CornerRadius = new CornerRadius(corner);
+        shell.Width = w; shell.Height = h;
         body.Opacity = banner == None ? open * open : 0;
         bodyScale.ScaleX = bodyScale.ScaleY = 0.9 + 0.1 * open;
-        glass.Draw((Wide + 60 - w) / 2, 8, w, h, corner);
+        if (Docked)
+        {
+            // No pill of its own here: it fades into the taskbar strip as it closes.
+            bool idle = !expanded && banner == None && !moving;
+            root.Visibility = idle ? Visibility.Hidden : Visibility.Visible;
+            root.Opacity = banner != None ? 1 : Math.Max(0, Math.Min(1, (h - Bar) / 90));
+        }
+        else { root.Visibility = Visibility.Visible; root.Opacity = 1; }
+        glass.Draw((Wide + 60 - w) / 2, Docked ? Height - 8 - h : 8, w, h, corner);
     }
 
     void StartGlass()
@@ -422,7 +435,6 @@ partial class Islet : Window
         batteryBox.Visibility = power.BatteryLifePercent > 1 ? Visibility.Collapsed : Visibility.Visible;
         battery.Text = Math.Round(power.BatteryLifePercent * 100) + "%";
         batteryFill.Width = 20 * Math.Min(1, power.BatteryLifePercent);
-        ReadClipboard();
         await ReadMedia();
 
         string left = null;
@@ -447,6 +459,8 @@ partial class Islet : Window
 
         glance.Text = left != null ? "Timer " + left : Headline();
         glance.Foreground = left != null ? accent : Ink;
+        if (++beats % 4 == 0) EnsureWidget();
+        UpdateWidget();
         bars.Visibility = playing ? Visibility.Visible : Visibility.Collapsed;
         clock.Visibility = playing && !expanded ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -485,6 +499,7 @@ partial class Islet : Window
         if (expanded || (kind == Song && !prefs.SongPopup) || (kind == Volume && !prefs.VolumePopup)) return;
         banner = kind;
         glass.Open = true;
+        root.Visibility = Visibility.Visible;
         top.Visibility = Visibility.Hidden;
         song.Visibility = kind == Song ? Visibility.Visible : Visibility.Collapsed;
         hud.Visibility = kind == Volume ? Visibility.Visible : Visibility.Collapsed;
