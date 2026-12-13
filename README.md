@@ -2,6 +2,8 @@
 
 A small island for the top of a Windows screen: what is playing, synced lyrics, a timer, clipboard history, and shortcuts into Tarn and Azalea.
 
+The Linux version lives in [linux/](linux/README.md).
+
 ## Build and run
 
 Windows 10 or 11. Nothing to install: it uses the C# compiler that ships with .NET Framework.
@@ -13,10 +15,12 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 Hover the pill to open it, or press Ctrl+Alt+I. It closes on its own.
 
+`installer\islet.iss` builds a per-user installer with Inno Setup; CI builds both on every push.
+
 ## What it does
 
-- Now playing from any app that reports to Windows media controls, with seek, album art and an equalizer that moves with the sound level.
-- Synced lyrics from [lrclib.net](https://lrclib.net), in the open island and in the closed pill.
+- Now playing from any app that reports to Windows media controls, with seek, album art and an equalizer whose bars follow bass to treble.
+- Synced lyrics from [lrclib.net](https://lrclib.net), in the open island and in the closed pill. When the song plays in Tarn, Tarn's own lyrics come first. Hover the lyrics to shift their timing by half a second or to try the next result ("wrong lyrics"); both are remembered per song.
 - Pop-ups for a new song and for volume changes.
 - 5, 15 and 25 minute timers. Clipboard history (in memory only).
 - Two looks: liquid glass or classic black.
@@ -26,14 +30,14 @@ Hover the pill to open it, or press Ctrl+Alt+I. It closes on its own.
 
 ## Tarn and Azalea
 
-- **Tarn:** turn on the phone remote, copy its link, press Connect in Islet's settings. Adds like, shuffle, repeat and "up next". Tarn makes a new link every time it restarts, so connect again after that.
-- **Azalea:** turn on AI tools (MCP), copy the setup command, press Connect. Islet lists your servers. Clicking one brings Azalea forward, opens its Ctrl+/ menu, types the server and presses Enter, so Azalea itself makes the connection. Right-click copies the `ssh` command. Over MCP it only asks for the host list.
+- **Tarn:** turn on the phone remote, copy its link, press Connect in Islet's settings. Adds like, shuffle, repeat and "up next". Newer Tarn keeps the link across restarts; older versions make a new one each time, so connect again after that.
+- **Azalea:** turn on AI tools (MCP), copy the setup command, press Connect. Islet lists your servers. Clicking one asks Azalea to open it over Azalea's single-instance port. Older Azalea builds don't understand that, so Islet falls back to bringing Azalea forward, opening its Ctrl+/ menu, typing the server and pressing Enter. Right-click copies the `ssh` command. Over MCP it only asks for the host list.
 
 Connection strings are stored encrypted for your Windows user, and are kept out of the clipboard history.
 
 ## What leaves your computer
 
-With lyrics on, the artist and title of the current song are sent to lrclib.net. Turn lyrics off in settings to stop that. Tarn and Azalea are only contacted on `127.0.0.1`.
+With lyrics on, the artist, title, album and length of the current song are sent to lrclib.net. Turn lyrics off in settings to stop that. Tarn and Azalea are only contacted on `127.0.0.1`.
 
 ## Known limits
 

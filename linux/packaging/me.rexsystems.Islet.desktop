@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Islet
+GenericName=Now playing island
+Comment=A small island for the top of your screen
+Exec=islet --toggle
+Icon=me.rexsystems.Islet
+Terminal=false
+Categories=Utility;
+Keywords=music;lyrics;timer;clipboard;mpris;
+StartupNotify=false

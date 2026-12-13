@@ -1,0 +1,57 @@
+name: Linux
+
+on:
+  push:
+    branches: [main]
+    paths: ["linux/**", ".github/workflows/linux.yml"]
+    tags: ["v*"]
+  pull_request:
+    paths: ["linux/**", ".github/workflows/linux.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    # The oldest supported Ubuntu, so the binary runs on older glibc too.
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: linux
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
+            libfontconfig1-dev libfreetype-dev libxcb1-dev libx11-xcb-dev libasound2-dev libdbus-1-dev \
+            libssl-dev pkg-config rpm desktop-file-utils libfuse2
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: linux
+      - name: Test
+        run: cargo test --release
+      - name: Build
+        run: cargo build --release
+      - name: Package
+        run: |
+          curl -fsSL -o /tmp/appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool
+          desktop-file-validate packaging/me.rexsystems.Islet.desktop
+          APPIMAGETOOL=/tmp/appimagetool packaging/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: islet-linux
+          path: |
+            linux/target/packages/*.deb
+            linux/target/packages/*.rpm
+            linux/target/packages/*.AppImage
+            linux/target/packages/*.tar.gz
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            linux/target/packages/*.deb
+            linux/target/packages/*.rpm
+            linux/target/packages/*.AppImage
+            linux/target/packages/*.tar.gz

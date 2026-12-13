@@ -1,0 +1,39 @@
+[package]
+name = "islet"
+version = "0.3.0"
+edition = "2021"
+description = "A small island for the top of your screen"
+publish = false
+
+[[bin]]
+name = "islet"
+path = "src/main.rs"
+
+[dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.16" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["x11", "wayland"] }
+anyhow = "1"
+futures = "0.3"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
+smallvec = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+dirs = "5"
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "global_shortcuts"] }
+pulseaudio = "0.3"
+rustfft = "6"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+url = "2"
+libc = "0.2"
+x11rb = { version = "0.13", features = ["randr", "xfixes"] }
+raw-window-handle = "0.6"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

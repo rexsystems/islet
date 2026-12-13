@@ -54,6 +54,7 @@ partial class Islet : Window
     string announced;
     float lastLevel = -1; bool lastMuted; double loudest = 0.02;
     readonly Audio audio = new Audio();
+    readonly Spectrum spectrum = new Spectrum();
     readonly Grid top = new Grid();
     readonly DockPanel song = new DockPanel(), hud = new DockPanel();
     readonly Border bannerCover = new Border(), hudFill = new Border(), seek = new Border();
@@ -432,7 +433,11 @@ partial class Islet : Window
     {
         clock.Text = DateTime.Now.ToString("HH:mm");
         var power = System.Windows.Forms.SystemInformation.PowerStatus;
-        batteryBox.Visibility = power.BatteryLifePercent > 1 ? Visibility.Collapsed : Visibility.Visible;
+        // A desktop reports NoSystemBattery with the level at 100%, so the level alone is not enough.
+        var charge = power.BatteryChargeStatus;
+        bool noBattery = (charge & System.Windows.Forms.BatteryChargeStatus.NoSystemBattery) != 0
+            || charge == System.Windows.Forms.BatteryChargeStatus.Unknown || power.BatteryLifePercent > 1;
+        batteryBox.Visibility = noBattery ? Visibility.Collapsed : Visibility.Visible;
         battery.Text = Math.Round(power.BatteryLifePercent * 100) + "%";
         batteryFill.Width = 20 * Math.Min(1, power.BatteryLifePercent);
         await ReadMedia();
@@ -536,10 +541,15 @@ partial class Islet : Window
         loudest = Math.Max(0.02, Math.Max(peak, loudest * 0.985));
         double strength = Math.Sqrt(peak / loudest);
         double time = Environment.TickCount / 1000.0;
+        // With the real equalizer each bar is a frequency band, bass to treble; otherwise all follow the level.
+        spectrum.Want = playing && prefs.Spectrum;
+        var bands = spectrum.Want ? spectrum.Bands() : null;
         for (int i = 0; i < bars.Children.Count; i++)
         {
             var bar = (Rectangle)bars.Children[i];
-            double target = 3 + 11 * strength * (0.55 + 0.45 * Math.Abs(Math.Sin(time * (5 + i * 2.3) + i)));
+            double target = bands != null
+                ? 3 + 11 * Math.Pow(bands[i], 1.6)
+                : 3 + 11 * strength * (0.55 + 0.45 * Math.Abs(Math.Sin(time * (5 + i * 2.3) + i)));
             bar.Height = target > bar.Height ? target : bar.Height * 0.75 + target * 0.25;
         }
 
@@ -580,6 +590,7 @@ partial class Islet : Window
             title.Text = string.IsNullOrEmpty(info.Title) ? "Untitled track" : info.Title;
             if (title.Text != before) { FadeIn(title); FadeIn(artist); }
             artist.Text = string.IsNullOrEmpty(info.Artist) ? "Unknown artist" : info.Artist;
+            album = info.AlbumTitle ?? "";
             playing = session.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
             ((Icon)playButton.Content).Kind = playing ? "pause" : "play";
             if (announced != null && announced != title.Text && playing) ShowBanner(Song);
@@ -626,6 +637,7 @@ partial class Islet : Window
     void Idle(string note)
     {
         title.Text = "Nothing is playing"; artist.Text = note;
+        album = "";
         announced = announced ?? ""; current = null; trackLength = TimeSpan.Zero; seek.Focusable = false;
         WantLyrics();
         playing = false; fill.BeginAnimation(FrameworkElement.WidthProperty, null); fill.Width = 0; elapsed.Text = length.Text = "";

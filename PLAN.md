@@ -37,8 +37,8 @@ iPhone nu permite ferestre peste alte aplicații. Acolo se poate doar un Live Ac
 
 ## Etape
 
-1. - [ ] Schelet Tauri 2: fereastră transparentă sus în centru, închidere automată, stilul negru.
-2. - [ ] Linux: MPRIS, volum, timer, clipboard. Testat pe KDE, apoi Hyprland.
+1. - [x] Schelet: GPUI (ca Tarn și Azalea), nu Tauri. GPUI are layer-shell pe Wayland (`gpui-pre` 0.3.16). Codul e în `linux/`.
+2. - [x] Linux: MPRIS, volum, egalizator, timer, clipboard, versuri, Tarn, Azalea, setări, plasmoid KDE, modul Waybar, pachete. Testat pe KDE Plasma 6.8; Hyprland și GNOME încă nu.
 3. - [ ] Windows în Tauri: media controls, volum, sticlă. Când e la egalitate cu varianta C#, o înlocuiește.
 4. - [ ] Android: overlay, muzică din notificări, versuri, timer. Fără istoric de clipboard.
 5. - [ ] macOS: poziționare la notch și muzică prin integrare cu Tarn.
@@ -46,5 +46,5 @@ iPhone nu permite ferestre peste alte aplicații. Acolo se poate doar un Live Ac
 
 ## Integrări de îmbunătățit
 
-- **Tarn:** un token fix pentru telecomandă (sau un canal local dedicat), ca să nu mai fie nevoie de reconectare după fiecare repornire.
-- **Azalea:** un link de tip `azalea://connect/<id>`, ca un click în Islet să deschidă direct sesiunea SSH.
+- [x] **Tarn:** tokenul telecomenzii rămâne același după repornire; „Link nou” îl schimbă.
+- [x] **Azalea:** `connect <id>` pe socket-ul / portul de instanță unică, în loc de link `azalea://`.

@@ -20,7 +20,13 @@ partial class Islet
 
     readonly Border lyricBox = new Border();
     readonly TextBlock lyricNow = Text("", 15, Ink), lyricNext = Text("", 12, Dim);
-    List<LyricLine> lyrics;
+    List<LyricChoice> choices;
+    int pick;
+    double offset;
+    string album = "";
+    readonly StackPanel lyricTools = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+    readonly TextBlock lyricOffset = Text("0.0", 10.5, Dim), lyricSource = Text("", 9.5, Dim);
+    Button lyricWrong;
     string lyricKey = "", pillLine = "";
     int lyricAt = -2;
     DateTime trackStamp;
@@ -65,9 +71,68 @@ partial class Islet
         lyricNow.TextTrimming = lyricNext.TextTrimming = TextTrimming.CharacterEllipsis;
         lyricNow.HorizontalAlignment = lyricNext.HorizontalAlignment = HorizontalAlignment.Center;
         words.Children.Add(lyricNow); words.Children.Add(lyricNext);
+        words.Margin = new Thickness(0, 0, 0, 0);
+
+        // Timing and "wrong lyrics": shown while the pointer is over the lyrics.
+        lyricTools.Children.Add(IconButton("minus", "Lyrics half a second later", 24, 13, () => NudgeLyrics(0.5)));
+        lyricOffset.Width = 28; lyricOffset.TextAlignment = TextAlignment.Center;
+        lyricTools.Children.Add(lyricOffset);
+        lyricTools.Children.Add(IconButton("plus", "Lyrics half a second sooner", 24, 13, () => NudgeLyrics(-0.5)));
+        lyricWrong = IconButton("flag", "Wrong lyrics: try the next result", 24, 13, NextLyrics);
+        lyricTools.Children.Add(lyricWrong);
+        foreach (UIElement b in lyricTools.Children) if (b is Button) ((Button)b).Margin = new Thickness(1, 0, 1, 0);
+        lyricTools.Visibility = Visibility.Hidden;
+        lyricSource.Opacity = 0.55; lyricSource.VerticalAlignment = VerticalAlignment.Bottom; lyricSource.MaxWidth = 160;
+        lyricSource.TextTrimming = TextTrimming.CharacterEllipsis;
+
+        var layers = new Grid();
+        layers.Children.Add(words); layers.Children.Add(lyricSource); layers.Children.Add(lyricTools);
         lyricBox.Height = 50; lyricBox.Margin = new Thickness(0, 12, 0, 0); lyricBox.ClipToBounds = true;
-        lyricBox.Child = words; lyricBox.Visibility = Visibility.Collapsed;
+        lyricBox.Background = Brushes.Transparent; // so the pointer is seen over the empty parts too
+        lyricBox.Child = layers; lyricBox.Visibility = Visibility.Collapsed;
+        lyricBox.MouseEnter += delegate { if (Lines() != null) lyricTools.Visibility = Visibility.Visible; };
+        lyricBox.MouseLeave += delegate { lyricTools.Visibility = Visibility.Hidden; };
         page.Children.Add(lyricBox);
+    }
+
+    List<LyricLine> Lines()
+    {
+        return choices != null && pick < choices.Count && trackLength > TimeSpan.Zero ? choices[pick].Lines : null;
+    }
+
+    void NudgeLyrics(double by)
+    {
+        offset = Math.Round((offset + by) * 10) / 10;
+        SaveLyricPick();
+    }
+
+    void NextLyrics()
+    {
+        if (choices == null || choices.Count < 2) return;
+        pick = (pick + 1) % choices.Count;
+        SaveLyricPick();
+    }
+
+    void SaveLyricPick()
+    {
+        LyricPicks.Set(lyricKey, offset, pick == 0 || choices == null ? "" : choices[pick].Id);
+        lyricAt = -2;
+        ShowLyricTools();
+        FollowLyrics();
+    }
+
+    void ShowLyricTools()
+    {
+        lyricOffset.Text = offset == 0 ? "0.0" : (-offset).ToString("+0.0;-0.0", System.Globalization.CultureInfo.InvariantCulture);
+        lyricWrong.Visibility = choices != null && choices.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        var shown = choices != null && pick < choices.Count ? choices[pick] : null;
+        lyricSource.Text = shown == null || Lines() == null ? "" : pick > 0 && shown.Source != "Tarn" ? shown.Label : shown.Source;
+    }
+
+    bool PlaysInTarn()
+    {
+        try { return current != null && (current.SourceAppUserModelId ?? "").ToLowerInvariant().Contains("tarn"); }
+        catch (Exception) { return false; }
     }
 
     // Called after each media read; starts a search when the song is a new one.
@@ -81,18 +146,34 @@ partial class Islet
             Refit();
         }
         if (key == lyricKey) return;
-        lyricKey = key; lyrics = null; lyricAt = -2;
+        lyricKey = key; choices = null; pick = 0; offset = 0; lyricAt = -2;
+        lyricTools.Visibility = Visibility.Hidden;
+        ShowLyricTools();
         ShowLyric(wanted ? "Looking for lyrics" : "", "", "");
         if (!wanted) return;
 
-        string singer = artist.Text, song = title.Text;
+        string singer = artist.Text, song = title.Text, record = album;
         double seconds = trackLength.TotalSeconds;
-        var found = await Task.Run(() => Lyrics.Find(singer, song, seconds));
+        // Tarn has the lyrics YouTube Music shows; lrclib fills in the alternatives.
+        var link = PlaysInTarn() ? tarn : null;
+        var found = await Task.Run(() =>
+        {
+            var list = Lyrics.Find(singer, song, record, seconds);
+            var own = link == null ? null : Lyrics.FromTarn(link.Lyrics());
+            if (own == null) return list;
+            list = list == null ? new List<LyricChoice>() : new List<LyricChoice>(list);
+            list.Insert(0, own);
+            return list;
+        });
         if (key != lyricKey) return;
-        lyrics = found; lyricAt = -2;
+        choices = found; lyricAt = -2;
+        offset = LyricPicks.Offset(key);
+        var saved = LyricPicks.Pick(key);
+        pick = found == null ? 0 : Math.Max(0, found.FindIndex(c => c.Id == saved && saved.Length > 0));
+        ShowLyricTools();
         if (found == null) ShowLyric("Could not reach lrclib.net", "", "");
         else if (found.Count == 0) ShowLyric("No synced lyrics for this song", "", "");
-        else if (trackLength <= TimeSpan.Zero) { lyrics = null; ShowLyric("This player does not report its position", "", ""); }
+        else if (trackLength <= TimeSpan.Zero) { choices = null; ShowLyricTools(); ShowLyric("This player does not report its position", "", ""); }
     }
 
     void ShowLyric(string now, string next, string pill)
@@ -121,8 +202,9 @@ partial class Islet
 
     void FollowLyrics()
     {
-        if (lyrics == null || lyrics.Count == 0 || trackLength <= TimeSpan.Zero) return;
-        double at = trackAt.TotalSeconds + (playing ? (DateTime.Now - trackStamp).TotalSeconds : 0) + 0.2;
+        var lyrics = Lines();
+        if (lyrics == null || lyrics.Count == 0) return;
+        double at = trackAt.TotalSeconds + (playing ? (DateTime.Now - trackStamp).TotalSeconds : 0) + 0.2 - offset;
         int index = lyrics.FindLastIndex(l => l.At <= at);
         if (index == lyricAt) return;
         lyricAt = index;

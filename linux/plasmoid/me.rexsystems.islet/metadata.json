@@ -1,0 +1,14 @@
+{
+  "KPlugin": {
+    "Id": "me.rexsystems.islet",
+    "Name": "Islet",
+    "Description": "Islet's pill in the panel: the song or lyric line, click to open Islet",
+    "Icon": "me.rexsystems.Islet",
+    "Category": "Multimedia",
+    "Authors": [{ "Name": "Rex Systems" }],
+    "Version": "0.3.0",
+    "Website": "https://github.com/rexsystems/islet"
+  },
+  "KPackageStructure": "Plasma/Applet",
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

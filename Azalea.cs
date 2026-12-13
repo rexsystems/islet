@@ -78,8 +78,36 @@ partial class Islet
         return (address + " " + string.Join(" ", words)).Trim();
     }
 
+    // Newer Azalea builds take "connect <id>" on their single-instance port and open the server
+    // themselves. False when Azalea is not running or the id is not a plain one.
+    static bool TellAzalea(Server host)
+    {
+        if (string.IsNullOrEmpty(host.Id) || !Regex.IsMatch(host.Id, @"^[A-Za-z0-9\-]{1,64}$")) return false;
+        try
+        {
+            var file = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "me.rexsystems.azalea.desktop", "instance.port");
+            int port;
+            if (!System.IO.File.Exists(file) || !int.TryParse(System.IO.File.ReadAllText(file).Trim(), out port)) return false;
+            using (var client = new System.Net.Sockets.TcpClient())
+            {
+                if (!client.ConnectAsync("127.0.0.1", port).Wait(800)) return false;
+                var stream = client.GetStream();
+                stream.ReadTimeout = 800;
+                var line = System.Text.Encoding.ASCII.GetBytes("connect " + host.Id + "\n");
+                stream.Write(line, 0, line.Length);
+                var hello = new byte[6];
+                int read = 0;
+                while (read < 6) { int n = stream.Read(hello, read, 6 - read); if (n <= 0) break; read += n; }
+                return read == 6 && System.Text.Encoding.ASCII.GetString(hello) == "azalea";
+            }
+        }
+        catch (Exception) { return false; }
+    }
+
     async void ConnectVia(Server host)
     {
+        if (TellAzalea(host)) { Expand(false); Say("Opening " + host.Name + " in Azalea."); return; }
         var query = Query(host);
         if (query == null) { Say("This server has unusual characters in its name or user, so it was not opened."); return; }
         if (connecting) return;

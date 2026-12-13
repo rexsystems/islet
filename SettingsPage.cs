@@ -14,7 +14,7 @@ partial class Islet
     class Prefs
     {
         public bool Glass = true, Clear = false, CoverColor = true, SongPopup = true, VolumePopup = true,
-            Clipboard = true, Lyrics = true, LyricsInPill = true, Screenshots = true, InTaskbar = false;
+            Clipboard = true, Lyrics = true, LyricsInPill = true, Screenshots = true, InTaskbar = false, Spectrum = true;
     }
 
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -137,6 +137,7 @@ partial class Islet
         Toggle(switches, "Lyrics", "Sends song to lrclib.net", () => prefs.Lyrics, v => { prefs.Lyrics = v; ApplyPrefs(); });
         Toggle(switches, "Lyrics in the pill", "While closed", () => prefs.LyricsInPill, v => { prefs.LyricsInPill = v; ApplyPrefs(); });
         Toggle(switches, "Show in screenshots", "Photos and screen share", () => prefs.Screenshots, v => { prefs.Screenshots = v; ApplyPrefs(); });
+        Toggle(switches, "Equalizer by frequency", "Bars go from bass to treble", () => prefs.Spectrum, v => { prefs.Spectrum = v; ApplyPrefs(); });
         settingsPage.Children.Add(switches);
 
         Connection("Tarn", "Like, shuffle, repeat and up next", true);

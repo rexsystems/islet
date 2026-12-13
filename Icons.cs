@@ -57,6 +57,9 @@ class Icon : Viewbox
                 case "repeat-one": Line(Loop, 2.2); Line("M11,10.5 L12.5,9.5 L12.5,15", 2); break;
                 case "server": Line("M5,4.5 L19,4.5 L19,10 L5,10 Z M5,14 L19,14 L19,19.5 L5,19.5 Z", 2.2); Line("M8,7.25 L8.1,7.25 M8,16.75 L8.1,16.75", 2.6); break;
                 case "back": Line("M15,5 L8,12 L15,19", 2.8); break;
+                case "minus": Line("M7,12 L17,12", 2.4); break;
+                case "plus": Line("M7,12 L17,12 M12,7 L12,17", 2.4); break;
+                case "flag": Line("M6,20.5 L6,4 M6,4.5 L17.5,4.5 L14.5,8.75 L17.5,13 L6,13", 2.2); break;
             }
         }
     }

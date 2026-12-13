@@ -1,2 +1,4 @@
 *.exe
 *.png
+dist/
+linux/target/
