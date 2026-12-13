@@ -67,6 +67,12 @@ if [ -n "$tool" ]; then
   cp "$here/me.rexsystems.Islet.desktop" "$app/me.rexsystems.Islet.desktop"
   sed -i 's/^Exec=islet --toggle/Exec=islet --open/' "$app/me.rexsystems.Islet.desktop"
   cp "$here/me.rexsystems.Islet.svg" "$app/me.rexsystems.Islet.svg"
+  # appimagetool wants a PNG thumbnail as .DirIcon.
+  if command -v rsvg-convert >/dev/null; then
+    rsvg-convert -w 256 -h 256 "$here/me.rexsystems.Islet.svg" -o "$app/.DirIcon"
+  elif command -v magick >/dev/null; then
+    magick -background none "$here/me.rexsystems.Islet.svg" -resize 256x256 "png:$app/.DirIcon"
+  fi
   cat > "$app/AppRun" <<'RUN'
 #!/bin/sh
 here="$(dirname "$(readlink -f "$0")")"
