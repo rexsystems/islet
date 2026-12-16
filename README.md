@@ -45,3 +45,7 @@ With lyrics on, the artist, title, album and length of the current song are sent
 - The glass is a picture of the screen behind the island. While Islet shows in screenshots, it stays as it was when the island opened.
 - Connecting through Azalea types into its window. If you switch windows during that second, it stops.
 - Hover and animation feel have not been tested on other machines or with display scaling above 100%.
+
+## License
+
+[AGPL-3.0](LICENSE).

@@ -4,6 +4,8 @@
   <name>Islet</name>
   <summary>A small island for the top of your screen</summary>
   <metadata_license>CC0-1.0</metadata_license>
+
+  <project_license>AGPL-3.0-only</project_license>
   <developer id="me.rexsystems">
     <name>Rex Systems</name>
   </developer>

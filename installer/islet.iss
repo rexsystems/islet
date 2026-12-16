@@ -25,6 +25,7 @@ CloseApplications=force
 
 [Files]
 Source: "..\Islet.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\Islet"; Filename: "{app}\Islet.exe"

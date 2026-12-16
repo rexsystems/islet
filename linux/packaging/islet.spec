@@ -3,7 +3,7 @@ Name:           islet
 Version:        @VERSION@
 Release:        1%{?dist}
 Summary:        A small island for the top of your screen
-License:        Proprietary
+License:        AGPL-3.0-only
 URL:            https://github.com/rexsystems/islet
 Recommends:     pipewire-pulseaudio
 Recommends:     xdg-desktop-portal
