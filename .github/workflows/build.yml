@@ -1,0 +1,169 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  windows:
+    name: Windows (x86, x64, ARM64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: ver
+        shell: bash
+        run: |
+          base="$(grep -m1 '^version' linux/Cargo.toml | cut -d'"' -f2)"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="$base-dev.${GITHUB_SHA::7}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        shell: pwsh
+        run: ./build.ps1
+
+      - name: Check that the build is AnyCPU
+        shell: pwsh
+        run: |
+          $arch = [System.Reflection.AssemblyName]::GetAssemblyName("$PWD\Islet.exe").ProcessorArchitecture
+          "ProcessorArchitecture: $arch"
+          if ($arch -ne 'MSIL') { throw "Islet.exe is $arch, so it would not run on every Windows architecture" }
+
+      - name: Installer and portable zip
+        shell: pwsh
+        run: |
+          $v = '${{ steps.ver.outputs.version }}'
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$v" installer\islet.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with $LASTEXITCODE" }
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item "dist\Islet-$v-setup.exe" out\
+          Compress-Archive -Path Islet.exe, LICENSE -DestinationPath "out\Islet-$v-windows-portable.zip"
+          Get-ChildItem out | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: islet-windows
+          path: out/*
+          if-no-files-found: error
+
+  linux:
+    name: Linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+            experimental: false
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+            experimental: true
+    defaults:
+      run:
+        working-directory: linux
+    env:
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
+            libfontconfig1-dev libfreetype-dev libxcb1-dev libx11-xcb-dev libasound2-dev libdbus-1-dev \
+            libssl-dev pkg-config rpm desktop-file-utils libfuse2 librsvg2-bin
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: linux
+
+      - name: Test
+        run: cargo test --release
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Package
+        run: |
+          curl -fsSL -o /tmp/appimagetool "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.arch }}.AppImage"
+          chmod +x /tmp/appimagetool
+          desktop-file-validate packaging/me.rexsystems.Islet.desktop
+          APPIMAGETOOL=/tmp/appimagetool packaging/package.sh
+
+      - name: Check the packages
+        run: |
+          ls -l target/packages
+          for ext in deb rpm AppImage tar.gz; do
+            ls target/packages/*."$ext" > /dev/null
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: islet-linux-${{ matrix.arch }}
+          path: |
+            linux/target/packages/*.deb
+            linux/target/packages/*.rpm
+            linux/target/packages/*.AppImage
+            linux/target/packages/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: [windows, linux]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: publish
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: islet-*
+          merge-multiple: true
+          path: dist
+
+      - name: Checksums
+        run: |
+          (cd dist && sha256sum -- * > ../SHA256SUMS.txt)
+          mv SHA256SUMS.txt dist/
+          cat dist/SHA256SUMS.txt
+
+      - name: Release
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            if gh release view "$GITHUB_REF_NAME" --repo "$REPO" > /dev/null 2>&1; then
+              gh release upload "$GITHUB_REF_NAME" dist/* --repo "$REPO" --clobber
+            else
+              gh release create "$GITHUB_REF_NAME" dist/* --repo "$REPO" \
+                --title "Islet ${GITHUB_REF_NAME#v}" --generate-notes
+            fi
+          else
+            gh release delete nightly --repo "$REPO" --cleanup-tag --yes || true
+            gh release create nightly dist/* --repo "$REPO" --target "$GITHUB_SHA" --prerelease \
+              --title "Nightly ${GITHUB_SHA::7}" \
+              --notes "Built from main at $GITHUB_SHA. Replaced on every push to main."
+          fi
