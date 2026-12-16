@@ -24,6 +24,11 @@ partial class Islet
         public string WidgetAnchor = "auto"; // "auto", "left", "center" or "right"
         public int WidgetOffset = 0, WidgetWidth = 260; // taskbar strip
         public bool WidgetCover = true, WidgetText = true, WidgetPlay = true;
+        public int PillWidth = 260;
+        public int HotkeyMods = 3, HotkeyKey = 0x49; // Windows modifier bits (Alt 1, Ctrl 2, Shift 4, Win 8) and virtual key: Ctrl+Alt+I
+        public bool HideIdle = false, ShowClock = true, LyricContext = true, LyricSweep = true;
+        public string Motion = "smooth"; // "calm", "smooth" or "bouncy"
+        public int LyricSize = 18;
 
         // A hand-edited file can hold any number; keep each inside what the sliders allow.
         public void Clamp()
@@ -34,6 +39,11 @@ partial class Islet
             PillShift = Math.Max(-600, Math.Min(600, PillShift));
             WidgetOffset = Math.Max(-1200, Math.Min(1200, WidgetOffset));
             WidgetWidth = Math.Max(140, Math.Min(480, WidgetWidth));
+            PillWidth = Math.Max(200, Math.Min(360, PillWidth));
+            LyricSize = Math.Max(14, Math.Min(26, LyricSize));
+            HotkeyMods &= 15;
+            if (HotkeyMods == 0 || HotkeyKey < 0x08 || HotkeyKey > 0xFE) { HotkeyMods = 3; HotkeyKey = 0x49; }
+            if (Motion != "calm" && Motion != "smooth" && Motion != "bouncy") Motion = "smooth";
             if (OpenBy != "hover" && OpenBy != "click") OpenBy = "hover";
             if (Array.IndexOf(new[] { "auto", "left", "center", "right" }, WidgetAnchor) < 0) WidgetAnchor = "auto";
         }
@@ -139,11 +149,13 @@ partial class Islet
         glass.Off = !prefs.Glass;
         glass.Clear = prefs.Clear;
         ApplyAccent();
+        UpdateClock();
         if (!prefs.Clipboard) history.Clear();
         ShowClips(null);
         ShowShelf();
         statsRow.Visibility = prefs.Stats ? Visibility.Visible : Visibility.Collapsed;
         HideForFullscreen();
+        LayoutLyrics();
         lyricKey = "?"; // search again, or clear the lines, on the next media read
         if (!prefs.Lyrics || !prefs.LyricsInPill) ShowLyric("", "", "");
         WantLyrics();
@@ -163,7 +175,7 @@ partial class Islet
         header.Children.Add(heading);
         settingsPage.Children.Add(header);
 
-        var names = new[] { "Look", "Place", "Open", "More" };
+        var names = new[] { "Look", "Place", "Strip", "Open", "More" };
         var pages = new StackPanel[names.Length];
         var tabs = new Button[names.Length];
         var tabRow = new UniformGrid { Columns = names.Length, Margin = new Thickness(0, 0, 0, 8) };
@@ -200,7 +212,10 @@ partial class Islet
         Toggle(lookSwitches, "New song pop-up", "When the track changes", () => prefs.SongPopup, v => { prefs.SongPopup = v; ApplyPrefs(); });
         Toggle(lookSwitches, "Volume pop-up", "When the level changes", () => prefs.VolumePopup, v => { prefs.VolumePopup = v; ApplyPrefs(); });
         Toggle(lookSwitches, "Lock key pop-up", "Caps Lock and Num Lock", () => prefs.KeyPopup, v => { prefs.KeyPopup = v; ApplyPrefs(); });
+        Toggle(lookSwitches, "Clock in the pill", "While nothing plays", () => prefs.ShowClock, v => { prefs.ShowClock = v; ApplyPrefs(); });
         look.Children.Add(lookSwitches);
+        Section(look, "Motion", null);
+        Choices(look, new[] { "Calm", "Smooth", "Bouncy" }, new[] { "calm", "smooth", "bouncy" }, () => prefs.Motion, v => { prefs.Motion = v; ApplyPrefs(); });
         Section(look, "Accent", "Shown when the cover has no colour, or Colour from album art is off.");
         BuildSwatches(look);
 
@@ -211,35 +226,45 @@ partial class Islet
         Section(place, "Top of screen", null);
         Slider(place, "Distance from the top", 0, 80, 2, () => prefs.TopGap, v => prefs.TopGap = v, v => v + " px", ApplyLayout);
         Slider(place, "Shift sideways", -600, 600, 10, () => prefs.PillShift, v => prefs.PillShift = v, v => v == 0 ? "Centred" : v + " px", ApplyLayout);
-        Section(place, "Taskbar strip", "You can also drag the strip itself along the taskbar.");
-        Choices(place, new[] { "Auto", "Left", "Centre", "Right" }, new[] { "auto", "left", "center", "right" },
+        Slider(place, "Pill width", 200, 360, 10, () => prefs.PillWidth, v => prefs.PillWidth = v, v => v + " px", ApplyLayout);
+        var placeSwitches = new UniformGrid { Columns = 2, Margin = new Thickness(0, 6, 0, 0) };
+        Toggle(placeSwitches, "Hide in fullscreen", "Games and films", () => prefs.HideFullscreen, v => { prefs.HideFullscreen = v; ApplyPrefs(); });
+        Toggle(placeSwitches, "Hide when idle", "Nothing playing, no timer", () => prefs.HideIdle, v => { prefs.HideIdle = v; ApplyPrefs(); });
+        place.Children.Add(placeSwitches);
+
+        var strip = pages[2];
+        Section(strip, "Where it sits", "Drag the strip itself to put it anywhere on the taskbar.");
+        Choices(strip, new[] { "Auto", "Left", "Centre", "Right" }, new[] { "auto", "left", "center", "right" },
             () => prefs.WidgetAnchor, v => { prefs.WidgetAnchor = v; prefs.WidgetOffset = 0; ApplyPrefs(); });
-        Slider(place, "Nudge along the taskbar", -1200, 1200, 10, () => prefs.WidgetOffset, v => prefs.WidgetOffset = v, v => v == 0 ? "None" : v + " px", ApplyLayout);
-        Slider(place, "Strip width", 140, 480, 10, () => prefs.WidgetWidth, v => prefs.WidgetWidth = v, v => v + " px", ApplyLayout);
+        Slider(strip, "Nudge along the taskbar", -1200, 1200, 10, () => prefs.WidgetOffset, v => prefs.WidgetOffset = v, v => v == 0 ? "None" : v + " px", ApplyLayout);
+        Slider(strip, "Strip width", 140, 480, 10, () => prefs.WidgetWidth, v => prefs.WidgetWidth = v, v => v + " px", ApplyLayout);
         var stripSwitches = new UniformGrid { Columns = 2 };
         Toggle(stripSwitches, "Cover", "Album art on the strip", () => prefs.WidgetCover, v => { prefs.WidgetCover = v; ApplyPrefs(); });
         Toggle(stripSwitches, "Title and artist", "The words on the strip", () => prefs.WidgetText, v => { prefs.WidgetText = v; ApplyPrefs(); });
         Toggle(stripSwitches, "Play button", "On the strip", () => prefs.WidgetPlay, v => { prefs.WidgetPlay = v; ApplyPrefs(); });
-        Toggle(stripSwitches, "Hide in fullscreen", "Games and films", () => prefs.HideFullscreen, v => { prefs.HideFullscreen = v; ApplyPrefs(); });
-        place.Children.Add(stripSwitches);
+        strip.Children.Add(stripSwitches);
 
-        var open = pages[2];
+        var open = pages[3];
         Section(open, "Open the island by", "In hover mode a click opens it at once. Ctrl+Alt+I works in both.");
         Choices(open, new[] { "Hover", "Click" }, new[] { "hover", "click" }, () => prefs.OpenBy, v => { prefs.OpenBy = v; ApplyPrefs(); });
         Slider(open, "Hover wait", 0, 800, 10, () => prefs.HoverDelay, v => prefs.HoverDelay = v, v => v == 0 ? "None" : v + " ms", null);
         Slider(open, "Close delay", 100, 3000, 50, () => prefs.CloseDelay, v => prefs.CloseDelay = v, v => (v / 1000.0).ToString("0.0") + " s", null);
+        BuildShortcut(open);
         var openSwitches = new UniformGrid { Columns = 2, Margin = new Thickness(0, 6, 0, 0) };
         Toggle(openSwitches, "Start with Windows", "Open at sign in", StartsWithWindows, SetStartWithWindows);
         open.Children.Add(openSwitches);
 
-        var more = pages[3];
+        var more = pages[4];
         var moreSwitches = new UniformGrid { Columns = 2 };
         Toggle(moreSwitches, "Clipboard history", "Off also forgets it", () => prefs.Clipboard, v => { prefs.Clipboard = v; ApplyPrefs(); });
         Toggle(moreSwitches, "Lyrics", "Sends song to lrclib.net", () => prefs.Lyrics, v => { prefs.Lyrics = v; ApplyPrefs(); });
         Toggle(moreSwitches, "Lyrics in the pill", "While closed", () => prefs.LyricsInPill, v => { prefs.LyricsInPill = v; ApplyPrefs(); });
+        Toggle(moreSwitches, "Lines around the lyric", "The one before and after", () => prefs.LyricContext, v => { prefs.LyricContext = v; ApplyPrefs(); });
+        Toggle(moreSwitches, "Light up as it is sung", "Fills the line with time", () => prefs.LyricSweep, v => { prefs.LyricSweep = v; ApplyPrefs(); });
         Toggle(moreSwitches, "System readings", "CPU, memory, network", () => prefs.Stats, v => { prefs.Stats = v; ApplyPrefs(); });
         Toggle(moreSwitches, "File shelf", "Drag files in and out", () => prefs.Shelf, v => { prefs.Shelf = v; ApplyPrefs(); });
         more.Children.Add(moreSwitches);
+        Slider(more, "Lyric size", 14, 26, 1, () => prefs.LyricSize, v => prefs.LyricSize = v, v => v + " pt", LayoutLyrics);
         Connection(more, "Tarn", "Like, shuffle, repeat and up next", true);
         Connection(more, "Azalea", "Your servers, one click to copy ssh", false);
 
@@ -250,11 +275,72 @@ partial class Islet
     }
 
     int settingsTab;
+    Button shortcutButton;
+    bool capturing;
+
+    void ShowShortcut()
+    {
+        shortcutButton.Content = capturing ? "Press the keys, Esc cancels" : ShortcutText(prefs.HotkeyMods, prefs.HotkeyKey);
+        Label(shortcutButton, "Keyboard shortcut: " + shortcutButton.Content + ". Press Enter to change it");
+        shortcutButton.ToolTip = null;
+    }
+
+    void BuildShortcut(Panel into)
+    {
+        Section(into, "Keyboard shortcut", "Opens and closes the island from anywhere. Needs Ctrl, Alt, Shift or Win.");
+        var row = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+        var reset = Btn("Reset", () => { prefs.HotkeyMods = 3; prefs.HotkeyKey = 0x49; capturing = false; ApplyShortcut(); });
+        reset.Width = 80; reset.Margin = new Thickness(6, 0, 2, 0);
+        DockPanel.SetDock(reset, Dock.Right);
+        shortcutButton = Btn("", () => { capturing = true; ShowShortcut(); });
+        shortcutButton.Margin = new Thickness(2, 0, 0, 0);
+        row.Children.Add(reset); row.Children.Add(shortcutButton);
+        into.Children.Add(row);
+        ShowShortcut();
+        PreviewKeyDown += CaptureShortcut;
+        Deactivated += delegate { if (capturing) { capturing = false; ShowShortcut(); } };
+    }
+
+    void ApplyShortcut()
+    {
+        settingsNote.Text = RegisterShortcut() ? "" : ShortcutText(prefs.HotkeyMods, prefs.HotkeyKey) + " is taken by another app.";
+        SavePrefs();
+        ShowShortcut();
+    }
+
+    void CaptureShortcut(object sender, KeyEventArgs e)
+    {
+        if (!capturing) return;
+        e.Handled = true;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key == Key.Escape) { capturing = false; ShowShortcut(); return; }
+        if (key == Key.LeftCtrl || key == Key.RightCtrl || key == Key.LeftAlt || key == Key.RightAlt || key == Key.LeftShift || key == Key.RightShift
+            || key == Key.LWin || key == Key.RWin || key == Key.System || key == Key.None) return;
+        int mods = (Keyboard.Modifiers.HasFlag(ModifierKeys.Alt) ? 1 : 0) | (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) ? 2 : 0)
+            | (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 4 : 0) | (Keyboard.Modifiers.HasFlag(ModifierKeys.Windows) ? 8 : 0);
+        if (mods == 0) { settingsNote.Text = "Hold Ctrl, Alt, Shift or Win with the key."; return; }
+        int oldMods = prefs.HotkeyMods, oldKey = prefs.HotkeyKey;
+        prefs.HotkeyMods = mods; prefs.HotkeyKey = KeyInterop.VirtualKeyFromKey(key);
+        capturing = false;
+        if (!RegisterShortcut())
+        {
+            string taken = ShortcutText(mods, prefs.HotkeyKey);
+            prefs.HotkeyMods = oldMods; prefs.HotkeyKey = oldKey;
+            RegisterShortcut();
+            settingsNote.Text = taken + " is taken by another app.";
+            ShowShortcut();
+            return;
+        }
+        settingsNote.Text = "";
+        SavePrefs();
+        ShowShortcut();
+    }
 
     // Moves the strip and the island to match a slider while it is dragged.
     void ApplyLayout()
     {
         EnsureWidget();
+        if (!expanded && banner == None && Math.Abs(wideGoal - PillWidth()) > 1) MoveTo(PillWidth(), Bar);
         Paint();
     }
 

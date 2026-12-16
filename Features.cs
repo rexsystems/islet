@@ -117,7 +117,11 @@ partial class Islet
 
     void HideForFullscreen()
     {
-        Opacity = prefs.HideFullscreen && !expanded && FullscreenInFront() ? 0 : 1;
+        bool idle = prefs.HideIdle && title.Text == "Nothing is playing" && timerEnd == null && banner == None;
+        bool hide = !expanded && (idle || (prefs.HideFullscreen && FullscreenInFront()));
+        Opacity = hide ? 0 : 1;
+        // The taskbar is gone in a fullscreen game, so the strip that sits on it goes too.
+        if (widget != null) widget.Opacity = hide ? 0 : 1;
     }
 
     // ---------- file shelf ----------

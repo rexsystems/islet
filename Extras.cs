@@ -19,7 +19,14 @@ partial class Islet
     const double LyricPill = 440;
 
     readonly Border lyricBox = new Border();
-    readonly TextBlock lyricNow = Text("", 15, Ink), lyricNext = Text("", 12, Dim);
+    static readonly Color LitText = Color.FromRgb(0xF7, 0xF7, 0xF5), UnlitText = Color.FromArgb(0x8C, 0xD6, 0xD6, 0xDE);
+    static readonly Brush FaintInk = Hex("#99D6D6DE");
+    const int LineKind = 0, StatusKind = 1, BreakKind = 2;
+    readonly TextBlock lyricPrev = Text("", 12, Dim), lyricNow = Text("", 18, Ink), lyricNext = Text("", 12, Dim);
+    readonly LinearGradientBrush sweep = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
+    readonly GradientStop[] sweepStops = { new GradientStop(LitText, 0), new GradientStop(LitText, 0), new GradientStop(UnlitText, 0), new GradientStop(UnlitText, 1) };
+    StackPanel lyricWords;
+    int lyricKind = StatusKind;
     List<LyricChoice> choices;
     int pick;
     double offset;
@@ -62,16 +69,21 @@ partial class Islet
         return title.Text == "Nothing is playing" ? "Islet" : title.Text;
     }
 
-    double PillWidth() { return pillLine.Length > 0 && !Docked ? LyricPill : Small; }
+    double PillWidth() { return pillLine.Length > 0 && !Docked ? Math.Max(LyricPill, prefs.PillWidth) : prefs.PillWidth; }
 
     void BuildLyrics(Panel page)
     {
-        var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var words = lyricWords = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        foreach (var line in new[] { lyricPrev, lyricNow, lyricNext })
+        {
+            line.TextTrimming = TextTrimming.CharacterEllipsis;
+            line.HorizontalAlignment = HorizontalAlignment.Center;
+            words.Children.Add(line);
+        }
+        lyricPrev.Foreground = lyricNext.Foreground = FaintInk;
         lyricNow.FontWeight = FontWeights.SemiBold;
-        lyricNow.TextTrimming = lyricNext.TextTrimming = TextTrimming.CharacterEllipsis;
-        lyricNow.HorizontalAlignment = lyricNext.HorizontalAlignment = HorizontalAlignment.Center;
-        words.Children.Add(lyricNow); words.Children.Add(lyricNext);
-        words.Margin = new Thickness(0, 0, 0, 0);
+        lyricNow.Margin = new Thickness(0, 2, 0, 2);
+        foreach (var stop in sweepStops) sweep.GradientStops.Add(stop);
 
         // Timing and "wrong lyrics": shown while the pointer is over the lyrics.
         lyricTools.Children.Add(IconButton("minus", "Lyrics half a second later", 24, 13, () => NudgeLyrics(0.5)));
@@ -82,17 +94,55 @@ partial class Islet
         lyricTools.Children.Add(lyricWrong);
         foreach (UIElement b in lyricTools.Children) if (b is Button) ((Button)b).Margin = new Thickness(1, 0, 1, 0);
         lyricTools.Visibility = Visibility.Hidden;
-        lyricSource.Opacity = 0.55; lyricSource.VerticalAlignment = VerticalAlignment.Bottom; lyricSource.MaxWidth = 160;
+        // The source name sits with the tools and shows only while the pointer is over the lyrics.
+        lyricSource.MaxWidth = 130; lyricSource.Margin = new Thickness(0, 0, 8, 0); lyricSource.FontSize = 10.5;
         lyricSource.TextTrimming = TextTrimming.CharacterEllipsis;
+        lyricTools.Children.Insert(0, lyricSource);
 
         var layers = new Grid();
-        layers.Children.Add(words); layers.Children.Add(lyricSource); layers.Children.Add(lyricTools);
-        lyricBox.Height = 50; lyricBox.Margin = new Thickness(0, 12, 0, 0); lyricBox.ClipToBounds = true;
+        layers.Children.Add(words); layers.Children.Add(lyricTools);
+        lyricBox.Margin = new Thickness(0, 12, 0, 0); lyricBox.ClipToBounds = true;
         lyricBox.Background = Brushes.Transparent; // so the pointer is seen over the empty parts too
         lyricBox.Child = layers; lyricBox.Visibility = Visibility.Collapsed;
         lyricBox.MouseEnter += delegate { if (Lines() != null) lyricTools.Visibility = Visibility.Visible; };
         lyricBox.MouseLeave += delegate { lyricTools.Visibility = Visibility.Hidden; };
         page.Children.Add(lyricBox);
+        LayoutLyrics();
+    }
+
+    // Size, neighbouring lines and edge fade follow the settings.
+    void LayoutLyrics()
+    {
+        double size = prefs.LyricSize, side = Math.Max(11, Math.Round(size * 0.68));
+        bool context = prefs.LyricContext;
+        lyricPrev.FontSize = lyricNext.FontSize = side;
+        lyricPrev.Visibility = lyricNext.Visibility = context ? Visibility.Visible : Visibility.Collapsed;
+        lyricWords.OpacityMask = context ? new LinearGradientBrush(new GradientStopCollection
+            { new GradientStop(Colors.Transparent, 0), new GradientStop(Colors.Black, 0.17), new GradientStop(Colors.Black, 0.83), new GradientStop(Colors.Transparent, 1) }, 90) : null;
+        lyricBox.Height = Math.Round(size * 1.45 + (context ? 2 * side * 1.4 + 14 : 16));
+        FitLyric();
+        Refit();
+    }
+
+    // A long line steps down in size until it fits the island instead of being cut off.
+    void FitLyric()
+    {
+        double size = lyricKind == StatusKind ? 13 : prefs.LyricSize;
+        lyricNow.FontSize = size;
+        if (lyricKind == StatusKind) return;
+        lyricNow.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        while (size > 12 && lyricNow.DesiredSize.Width > 488)
+        {
+            lyricNow.FontSize = --size;
+            lyricNow.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        }
+    }
+
+    // Everything left of p is lit, the rest is dimmer, with a soft edge between.
+    void SetSweep(double p)
+    {
+        sweepStops[1].Offset = p;
+        sweepStops[2].Offset = p <= 0 ? 0 : Math.Min(1, p + 0.07);
     }
 
     List<LyricLine> Lines()
@@ -176,11 +226,22 @@ partial class Islet
         else if (trackLength <= TimeSpan.Zero) { choices = null; ShowLyricTools(); ShowLyric("This player does not report its position", "", ""); }
     }
 
-    void ShowLyric(string now, string next, string pill)
+    // A message such as "Looking for lyrics", shown in place of a line.
+    void ShowLyric(string now, string next, string pill) { Show("", now, next, pill, StatusKind); }
+
+    void Show(string prev, string now, string next, string pill, int kind)
     {
-        lyricNow.Text = now; lyricNext.Text = next;
-        lyricNow.Foreground = next.Length > 0 || pill.Length > 0 ? Ink : Dim;
-        if (now.Length > 0) Fly(lyricNow);
+        lyricKind = kind;
+        lyricPrev.Text = prev; lyricNow.Text = now; lyricNext.Text = next;
+        lyricNow.FontWeight = kind == StatusKind ? FontWeights.Normal : FontWeights.SemiBold;
+        lyricNow.Foreground = kind != LineKind ? Dim : prefs.LyricSweep ? (Brush)sweep : Ink;
+        SetSweep(0);
+        FitLyric();
+        if (kind == StatusKind && now.StartsWith("Looking"))
+            lyricNow.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.35, 1, TimeSpan.FromMilliseconds(800))
+                { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+        else if (now.Length > 0) Fly(lyricNow);
+        if (prev.Length > 0) Fly(lyricPrev);
         if (next.Length > 0) Fly(lyricNext);
         var shown = prefs.LyricsInPill ? pill : "";
         if (shown == pillLine) return;
@@ -206,11 +267,23 @@ partial class Islet
         if (lyrics == null || lyrics.Count == 0) return;
         double at = trackAt.TotalSeconds + (playing ? (DateTime.Now - trackStamp).TotalSeconds : 0) + 0.2 - offset;
         int index = lyrics.FindLastIndex(l => l.At <= at);
-        if (index == lyricAt) return;
-        lyricAt = index;
-        var now = index < 0 || lyrics[index].Text.Length == 0 ? "..." : lyrics[index].Text;
-        var next = index + 1 < lyrics.Count ? lyrics[index + 1].Text : "";
-        ShowLyric(now, next.Length > 0 ? next : " ", index >= 0 && playing ? lyrics[index].Text : "");
+        if (index != lyricAt)
+        {
+            lyricAt = index;
+            string line = index < 0 ? "" : lyrics[index].Text;
+            string before = index > 0 ? lyrics[index - 1].Text : "";
+            string after = index + 1 < lyrics.Count ? lyrics[index + 1].Text : "";
+            Show(before, line.Length == 0 ? "Â· Â· Â·" : line, after.Length > 0 ? after : " ",
+                index >= 0 && playing ? line : "", line.Length == 0 ? BreakKind : LineKind);
+        }
+        // The lit part grows across the line while it is sung, finishing before a long pause.
+        if (index >= 0 && lyricKind == LineKind && prefs.LyricSweep && expanded)
+        {
+            double start = lyrics[index].At;
+            double gap = index + 1 < lyrics.Count ? lyrics[index + 1].At - start : 4;
+            double span = Math.Max(0.8, Math.Min(gap, lyrics[index].Text.Length * 0.085 + 0.6));
+            SetSweep(Math.Max(0, Math.Min(1, (at - start) / span)));
+        }
     }
 
     void BuildTarnRow(Panel page)

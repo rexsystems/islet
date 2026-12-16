@@ -39,6 +39,9 @@ partial class Islet
         var screen = TargetScreen();
         placedOn = screen.DeviceName;
         var taskbar = TaskbarFor(screen);
+        // A taskbar on the side has no room for a strip: the island stays at the top.
+        if (taskbar != IntPtr.Zero && Vertical(taskbar)) taskbar = IntPtr.Zero;
+        barOnTop = taskbar != IntPtr.Zero && AtTop(taskbar, screen);
         if (widget != null && (!prefs.InTaskbar || taskbar != widgetOwner))
         {
             widget.Close();
@@ -187,6 +190,22 @@ partial class Islet
     // Docked means the island lives on the taskbar: nothing at the top, and it opens upwards.
     bool Docked { get { return prefs.InTaskbar && widget != null; } }
 
+    // Docked at the bottom the island grows upwards; with the taskbar at the top it hangs below it.
+    bool barOnTop;
+    bool FromBottom { get { return Docked && !barOnTop; } }
+
+    static bool Vertical(IntPtr taskbar)
+    {
+        Edges r;
+        return GetWindowRect(taskbar, out r) && r.Bottom - r.Top > r.Right - r.Left;
+    }
+
+    static bool AtTop(IntPtr taskbar, System.Windows.Forms.Screen screen)
+    {
+        Edges r;
+        return GetWindowRect(taskbar, out r) && (r.Top + r.Bottom) / 2 < screen.Bounds.Top + screen.Bounds.Height / 2;
+    }
+
     void PlaceIsland(IntPtr taskbar)
     {
         var source = PresentationSource.FromVisual(this);
@@ -206,16 +225,17 @@ partial class Islet
             var area = screen.WorkingArea;
             left = Math.Max(area.Left * toUnits.M11, Math.Min(area.Right * toUnits.M11 - Width, widget.Left + widget.Width / 2 - Width / 2));
             GetWindowRect(taskbar, out bar);
-            top = bar.Top * toUnits.M22 - Height;
+            top = barOnTop ? bar.Bottom * toUnits.M22 : bar.Top * toUnits.M22 - Height;
         }
-        var margin = docked ? new Thickness(0, 0, 0, 8) : new Thickness(0, prefs.TopGap, 0, 0);
+        bool fromBottom = docked && !barOnTop;
+        var margin = fromBottom ? new Thickness(0, 0, 0, 8) : new Thickness(0, docked ? 8 : prefs.TopGap, 0, 0);
         bool moved = Math.Abs(Left - left) > 0.5 || Math.Abs(Top - top) > 0.5 || shell.Margin != margin
-            || shell.VerticalAlignment != (docked ? VerticalAlignment.Bottom : VerticalAlignment.Top);
+            || shell.VerticalAlignment != (fromBottom ? VerticalAlignment.Bottom : VerticalAlignment.Top);
         if (!moved) return;
         Left = left; Top = top;
-        shell.VerticalAlignment = docked ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+        shell.VerticalAlignment = fromBottom ? VerticalAlignment.Bottom : VerticalAlignment.Top;
         shell.Margin = margin;
-        glass.TopPill = !docked;
+        glass.TopPill = !fromBottom;
         glass.Move((int)(left * toPixels.M11), (int)(top * toPixels.M22));
         Paint();
     }
@@ -223,7 +243,7 @@ partial class Islet
     bool OverWidget(int x, int y)
     {
         Edges r;
-        return Docked && GetWindowRect(new WindowInteropHelper(widget).Handle, out r) && x >= r.Left && x <= r.Right && y >= r.Top - 12 && y <= r.Bottom;
+        return Docked && GetWindowRect(new WindowInteropHelper(widget).Handle, out r) && x >= r.Left && x <= r.Right && (barOnTop ? y >= r.Top && y <= r.Bottom + 12 : y >= r.Top - 12 && y <= r.Bottom);
     }
 
     void UpdateWidget()

@@ -20,6 +20,7 @@ partial class Islet : Window
 {
     [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint vk);
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr h, int id);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool GetCursorPos(out Spot p);
     [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr h, uint affinity);
@@ -111,7 +112,8 @@ partial class Islet : Window
 
         shell.Background = Brushes.Transparent;
         shell.CornerRadius = new CornerRadius(20);
-        shell.Width = Small; shell.Height = Bar;
+        wide = wideGoal = prefs.PillWidth;
+        shell.Width = wide; shell.Height = Bar;
         shell.Margin = new Thickness(0, 8, 0, 0);
         shell.VerticalAlignment = VerticalAlignment.Top;
         shell.HorizontalAlignment = HorizontalAlignment.Center;
@@ -338,8 +340,8 @@ partial class Islet : Window
         SetWindowLong(handle, -20, GetWindowLong(handle, -20) | 0x80); // tool window: hidden from Alt+Tab
         AddClipboardFormatListener(handle);
         ApplyCapture();
-        bool hotkey = RegisterHotKey(handle, 1, 0x0001 | 0x0002, 0x49); // Ctrl+Alt+I
-        if (!hotkey) battery.ToolTip = "Ctrl+Alt+I is taken by another app.";
+        hotkeyHandle = handle;
+        RegisterShortcut();
         HwndSource.FromHwnd(handle).AddHook((IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled) =>
         {
             if (msg == 0x031D) Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(ReadClipboard));
@@ -351,6 +353,30 @@ partial class Islet : Window
             }
             return IntPtr.Zero;
         });
+    }
+
+    IntPtr hotkeyHandle;
+
+    // The shortcut comes from settings; a combination another app owns is reported on the battery label.
+    bool RegisterShortcut()
+    {
+        UnregisterHotKey(hotkeyHandle, 1);
+        bool ok = RegisterHotKey(hotkeyHandle, 1, (uint)prefs.HotkeyMods | 0x4000, (uint)prefs.HotkeyKey);
+        battery.ToolTip = ok ? null : ShortcutText(prefs.HotkeyMods, prefs.HotkeyKey) + " is taken by another app.";
+        return ok;
+    }
+
+    static string ShortcutText(int mods, int vk)
+    {
+        var parts = new List<string>();
+        if ((mods & 2) != 0) parts.Add("Ctrl");
+        if ((mods & 1) != 0) parts.Add("Alt");
+        if ((mods & 4) != 0) parts.Add("Shift");
+        if ((mods & 8) != 0) parts.Add("Win");
+        var key = KeyInterop.KeyFromVirtualKey(vk).ToString();
+        if (key.Length == 2 && key[0] == 'D' && char.IsDigit(key[1])) key = key.Substring(1);
+        parts.Add(key);
+        return string.Join("+", parts.ToArray());
     }
 
     double OpenHeight()
@@ -368,8 +394,14 @@ partial class Islet : Window
         if (timerEnd == null) glance.Text = Headline();
         if (open) { body.Visibility = Visibility.Visible; watch.Start(); ShowPage(mainPage); openTall = OpenHeight(); PollTarn(); }
         else { watch.Stop(); Keyboard.ClearFocus(); }
-        clock.Visibility = playing && !expanded ? Visibility.Collapsed : Visibility.Visible;
+        UpdateClock();
         MoveTo(open ? Wide : PillWidth(), open ? openTall : Bar);
+    }
+
+    // The clock gives way to the equalizer while music plays and the island is closed.
+    void UpdateClock()
+    {
+        clock.Visibility = prefs.ShowClock && !(playing && !expanded) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     void MoveTo(double w, double h)
@@ -390,6 +422,8 @@ partial class Islet : Window
         lastStep = time;
         bool growing = expanded || banner != None;
         double stiffness = growing ? 300 : 340, damping = growing ? 25 : 35;
+        if (prefs.Motion == "calm") { stiffness = growing ? 220 : 260; damping = growing ? 30 : 34; }
+        else if (prefs.Motion == "bouncy") { stiffness = growing ? 380 : 380; damping = growing ? 17 : 26; }
         for (int i = 0; i < 4; i++)
         {
             wideSpeed += (stiffness * (wideGoal - wide) - damping * wideSpeed) * dt / 4;
@@ -411,7 +445,7 @@ partial class Islet : Window
 
     void Paint()
     {
-        double w = Math.Max(Small - 20, wide), h = Math.Max(Bar - 4, tall);
+        double w = Math.Max(Math.Min(Small, prefs.PillWidth) - 20, wide), h = Math.Max(Bar - 4, tall);
         double open = Math.Max(0, Math.Min(1, (h - Bar) / Math.Max(1, openTall - Bar)));
         double corner = Math.Min(h / 2, banner == Song ? 30 : 20 + (prefs.Glass ? 14 : 20) * Math.Min(1, open * 3));
         shell.CornerRadius = new CornerRadius(corner);
@@ -426,7 +460,7 @@ partial class Islet : Window
             root.Opacity = banner != None ? 1 : Math.Max(0, Math.Min(1, (h - Bar) / 90));
         }
         else { root.Visibility = Visibility.Visible; root.Opacity = 1; }
-        glass.Draw((Wide + 60 - w) / 2, Docked ? Height - 8 - h : prefs.TopGap, w, h, corner);
+        glass.Draw((Wide + 60 - w) / 2, FromBottom ? Height - 8 - h : Docked ? 8 : prefs.TopGap, w, h, corner);
     }
 
     void StartGlass()
@@ -486,7 +520,7 @@ partial class Islet : Window
         HideForFullscreen();
         ReadStats();
         bars.Visibility = playing ? Visibility.Visible : Visibility.Collapsed;
-        clock.Visibility = playing && !expanded ? Visibility.Collapsed : Visibility.Visible;
+        UpdateClock();
     }
 
     void BuildBanners()

@@ -26,7 +26,9 @@ Hover the pill to open it, or press Ctrl+Alt+I. It closes on its own.
 - Two looks: liquid glass or classic black.
 - Lives at the top of the screen, or as a strip on the taskbar that opens upwards. The strip is a window owned by the taskbar, so nothing is injected into Explorer.
 - A switch decides whether Islet shows up in screenshots and screen sharing. Hidden, the glass also stays live while the island is open.
-- Start with Windows, and a settings page with four tabs: Look, Place, Open and More.
+- Start with Windows, and a settings page with five tabs: Look, Place, Strip, Open and More.
+- Lyrics show the line before, the current one and the next, fade at the edges, and the current line lights up as it is sung. Size, neighbouring lines and the light-up are in settings. The lyrics source shows only while the pointer is over them.
+- Change the keyboard shortcut (Ctrl+Alt+I by default), the pill width and the animation feel (calm, smooth or bouncy), hide the clock, or hide the island when nothing is playing.
 - Open it on hover, with a wait you choose, or only on click. Set how long it stays after the pointer leaves.
 - Taskbar strip: sit it on the left, centre or right, nudge it, change its width, hide the cover, the words or the play button, or drag it anywhere along the taskbar.
 - Pick the accent colour, the distance from the top of the screen and a sideways shift for the pill.
@@ -46,6 +48,7 @@ With lyrics on, the artist, title, album and length of the current song are sent
 ## Known limits
 
 - Windows only for now. See [PLAN.md](PLAN.md) for the other systems.
+- The taskbar strip works with a taskbar at the bottom or the top of the screen. With the taskbar on a side, the island stays at the top. The top-of-screen taskbar has not been tried on a real machine.
 - The glass is a picture of the screen behind the island. While Islet shows in screenshots, it stays as it was when the island opened.
 - Connecting through Azalea types into its window. If you switch windows during that second, it stops.
 - Hover and animation feel have not been tested on other machines or with display scaling above 100%.
