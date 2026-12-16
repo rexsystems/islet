@@ -38,7 +38,7 @@ jobs:
         run: ./build.ps1
 
       - name: Check that the build is AnyCPU
-        shell: pwsh
+        shell: powershell
         run: |
           $arch = [System.Reflection.AssemblyName]::GetAssemblyName("$PWD\Islet.exe").ProcessorArchitecture
           "ProcessorArchitecture: $arch"
