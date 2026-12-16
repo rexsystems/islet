@@ -23,7 +23,8 @@ partial class Islet
         public int TopGap = 8, PillShift = 0; // top of screen: distance from the edge, sideways shift
         public string WidgetAnchor = "auto"; // "auto", "left", "center" or "right"
         public int WidgetOffset = 0, WidgetWidth = 260; // taskbar strip
-        public bool WidgetCover = true, WidgetText = true, WidgetPlay = true;
+        public bool WidgetCover = true, WidgetText = true, WidgetPlay = true, WidgetProgress = true, WidgetLock = false;
+        public string WidgetStyle = "frost", WidgetLines = "two", WidgetShape = "square"; // "clear", "frost", "accent", "outline"; "two" or "one"; "square" or "circle"
         public int PillWidth = 260;
         public int HotkeyMods = 3, HotkeyKey = 0x49; // Windows modifier bits (Alt 1, Ctrl 2, Shift 4, Win 8) and virtual key: Ctrl+Alt+I
         public bool HideIdle = false, ShowClock = true, LyricContext = true, LyricSweep = true;
@@ -46,6 +47,9 @@ partial class Islet
             if (Motion != "calm" && Motion != "smooth" && Motion != "bouncy") Motion = "smooth";
             if (OpenBy != "hover" && OpenBy != "click") OpenBy = "hover";
             if (Array.IndexOf(new[] { "auto", "left", "center", "right" }, WidgetAnchor) < 0) WidgetAnchor = "auto";
+            if (Array.IndexOf(new[] { "clear", "frost", "accent", "outline" }, WidgetStyle) < 0) WidgetStyle = "frost";
+            if (WidgetLines != "one") WidgetLines = "two";
+            if (WidgetShape != "circle") WidgetShape = "square";
         }
     }
 
@@ -233,12 +237,19 @@ partial class Islet
         place.Children.Add(placeSwitches);
 
         var strip = pages[2];
-        Section(strip, "Where it sits", "Drag the strip itself to put it anywhere on the taskbar.");
+        Section(strip, "Where it sits", "Drag the strip to put it anywhere on the taskbar. Right-click it to lock or unlock.");
         Choices(strip, new[] { "Auto", "Left", "Centre", "Right" }, new[] { "auto", "left", "center", "right" },
             () => prefs.WidgetAnchor, v => { prefs.WidgetAnchor = v; prefs.WidgetOffset = 0; ApplyPrefs(); });
         Slider(strip, "Nudge along the taskbar", -1200, 1200, 10, () => prefs.WidgetOffset, v => prefs.WidgetOffset = v, v => v == 0 ? "None" : v + " px", ApplyLayout);
         Slider(strip, "Strip width", 140, 480, 10, () => prefs.WidgetWidth, v => prefs.WidgetWidth = v, v => v + " px", ApplyLayout);
+        Section(strip, "Style", null);
+        Choices(strip, new[] { "Clear", "Frost", "Accent", "Outline" }, new[] { "clear", "frost", "accent", "outline" },
+            () => prefs.WidgetStyle, v => { prefs.WidgetStyle = v; ApplyPrefs(); });
+        Choices(strip, new[] { "Two lines", "One line" }, new[] { "two", "one" }, () => prefs.WidgetLines, v => { prefs.WidgetLines = v; ApplyPrefs(); });
+        Choices(strip, new[] { "Rounded cover", "Round cover" }, new[] { "square", "circle" }, () => prefs.WidgetShape, v => { prefs.WidgetShape = v; ApplyPrefs(); });
         var stripSwitches = new UniformGrid { Columns = 2 };
+        Toggle(stripSwitches, "Lock position", "Dragging does nothing", () => prefs.WidgetLock, v => { prefs.WidgetLock = v; ApplyPrefs(); });
+        Toggle(stripSwitches, "Progress line", "Song position along the bottom", () => prefs.WidgetProgress, v => { prefs.WidgetProgress = v; ApplyPrefs(); });
         Toggle(stripSwitches, "Cover", "Album art on the strip", () => prefs.WidgetCover, v => { prefs.WidgetCover = v; ApplyPrefs(); });
         Toggle(stripSwitches, "Title and artist", "The words on the strip", () => prefs.WidgetText, v => { prefs.WidgetText = v; ApplyPrefs(); });
         Toggle(stripSwitches, "Play button", "On the strip", () => prefs.WidgetPlay, v => { prefs.WidgetPlay = v; ApplyPrefs(); });

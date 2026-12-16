@@ -30,7 +30,7 @@ Hover the pill to open it, or press Ctrl+Alt+I. It closes on its own.
 - Lyrics show the line before, the current one and the next, fade at the edges, and the current line lights up as it is sung. Size, neighbouring lines and the light-up are in settings. The lyrics source shows only while the pointer is over them.
 - Change the keyboard shortcut (Ctrl+Alt+I by default), the pill width and the animation feel (calm, smooth or bouncy), hide the clock, or hide the island when nothing is playing.
 - Open it on hover, with a wait you choose, or only on click. Set how long it stays after the pointer leaves.
-- Taskbar strip: sit it on the left, centre or right, nudge it, change its width, hide the cover, the words or the play button, or drag it anywhere along the taskbar.
+- Taskbar strip: sit it on the left, centre or right, nudge it, change its width, hide the cover, the words or the play button, or drag it anywhere along the taskbar. Right-click it to lock it in place (or use Lock position in Strip). Four styles (Clear, Frost, Accent, Outline), one or two lines of text, a round or rounded cover, and an optional progress line for the song.
 - Pick the accent colour, the distance from the top of the screen and a sideways shift for the pill.
 - On Windows: pick the monitor or let the island follow the mouse; hide for fullscreen games and films; a file shelf (drag files in, drag them out later); CPU, memory and network readings; a pop-up for Caps Lock and Num Lock; scroll over the island for volume, over the timer to set any length; middle click for play or pause.
 

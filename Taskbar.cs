@@ -21,8 +21,14 @@ partial class Islet
     readonly TextBlock widgetTitle = new TextBlock(), widgetLine = new TextBlock();
     Button widgetPlay;
     StackPanel widgetWords;
-    bool widgetDragging, widgetPressed;
+    DockPanel widgetRow;
+    bool widgetDragging, widgetPressed, widgetHot, widgetLight;
     int dragFromX, dragFromOffset;
+    readonly Border widgetTrack = new Border(), widgetFill = new Border();
+    readonly ScaleTransform widgetScale = new ScaleTransform(0, 1);
+    string[] widgetFlash;
+    string widgetShown;
+    DateTime widgetFlashEnd;
 
     static int ExplorerSetting(string key, string name, int fallback)
     {
@@ -56,37 +62,45 @@ partial class Islet
         PlaceIsland(taskbar);
     }
 
+    void BuildWidgetBody()
+    {
+        if (widgetBody.Child != null) return;
+        var row = widgetRow = new DockPanel { Margin = new Thickness(6, 0, 4, 0) };
+        widgetCover.Width = widgetCover.Height = 30;
+        widgetCover.Margin = new Thickness(0, 0, 8, 0);
+        row.Children.Add(widgetCover);
+        widgetPlay = IconButton("play", "Play or pause from the taskbar", 30, 16, () => MediaKey(0xB3));
+        DockPanel.SetDock(widgetPlay, Dock.Right);
+        row.Children.Add(widgetPlay);
+        var words = widgetWords = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        widgetTitle.FontWeight = FontWeights.SemiBold;
+        widgetTitle.TextTrimming = widgetLine.TextTrimming = TextTrimming.CharacterEllipsis;
+        words.Children.Add(widgetTitle); words.Children.Add(widgetLine);
+        row.Children.Add(words);
+
+        widgetTrack.Height = 2; widgetTrack.CornerRadius = new CornerRadius(1); widgetTrack.ClipToBounds = true;
+        widgetTrack.VerticalAlignment = VerticalAlignment.Bottom; widgetTrack.Margin = new Thickness(12, 0, 12, 3);
+        widgetTrack.IsHitTestVisible = false;
+        widgetFill.Background = accent; widgetFill.RenderTransformOrigin = new Point(0, 0.5); widgetFill.RenderTransform = widgetScale;
+        widgetTrack.Child = widgetFill;
+        var layers = new Grid();
+        layers.Children.Add(row); layers.Children.Add(widgetTrack);
+
+        widgetBody.Child = layers;
+        widgetBody.BorderThickness = new Thickness(1);
+        widgetBody.MouseEnter += delegate { widgetHot = true; PaintWidget(); StartIntent(); };
+        widgetBody.MouseLeave += delegate { widgetHot = false; PaintWidget(); intent.Stop(); };
+        widgetBody.MouseLeftButtonDown += WidgetDown;
+        widgetBody.MouseMove += WidgetMove;
+        widgetBody.MouseLeftButtonUp += WidgetUp;
+        widgetBody.MouseRightButtonUp += WidgetLockToggle;
+        widgetBody.MouseWheel += (s, e) => { MediaKey((byte)(e.Delta > 0 ? 0xAF : 0xAE)); e.Handled = true; };
+    }
+
     void CreateWidget(IntPtr taskbar)
     {
-        bool light = ExplorerSetting(@"Themes\Personalize", "SystemUsesLightTheme", 0) == 1;
-        var ink = light ? Hex("#111114") : Ink;
-        var dim = light ? Hex("#4A4A52") : Dim;
-
-        if (widgetBody.Child == null)
-        {
-            var row = new DockPanel { Margin = new Thickness(6, 0, 4, 0) };
-            widgetCover.Width = widgetCover.Height = 30; widgetCover.CornerRadius = new CornerRadius(8);
-            widgetCover.Margin = new Thickness(0, 0, 8, 0);
-            row.Children.Add(widgetCover);
-            widgetPlay = IconButton("play", "Play or pause from the taskbar", 30, 16, () => MediaKey(0xB3));
-            DockPanel.SetDock(widgetPlay, Dock.Right);
-            row.Children.Add(widgetPlay);
-            var words = widgetWords = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            widgetTitle.FontSize = 12; widgetTitle.FontWeight = FontWeights.SemiBold; widgetLine.FontSize = 11;
-            widgetTitle.TextTrimming = widgetLine.TextTrimming = TextTrimming.CharacterEllipsis;
-            words.Children.Add(widgetTitle); words.Children.Add(widgetLine);
-            row.Children.Add(words);
-            widgetBody.Child = row;
-            widgetBody.CornerRadius = new CornerRadius(8);
-            widgetBody.Background = Hex("#01000000"); // almost clear, but still catches the mouse
-            widgetBody.MouseEnter += delegate { widgetBody.Background = Hex("#22808088"); StartIntent(); };
-            widgetBody.MouseLeave += delegate { widgetBody.Background = Hex("#01000000"); intent.Stop(); };
-            widgetBody.MouseLeftButtonDown += WidgetDown;
-            widgetBody.MouseMove += WidgetMove;
-            widgetBody.MouseLeftButtonUp += WidgetUp;
-            widgetBody.MouseWheel += (s, e) => { MediaKey((byte)(e.Delta > 0 ? 0xAF : 0xAE)); e.Handled = true; };
-        }
-        widgetTitle.Foreground = ink; widgetLine.Foreground = dim; widgetPlay.Foreground = ink;
+        BuildWidgetBody();
+        ApplyWidgetLook();
 
         widget = new Window
         {
@@ -148,10 +162,48 @@ partial class Islet
 
     void ApplyWidgetLook()
     {
-        if (widget == null) return;
+        if (widgetBody.Child == null) return;
+        // Read again each time so a switch between light and dark Windows reaches the strip.
+        widgetLight = ExplorerSetting(@"Themes\Personalize", "SystemUsesLightTheme", 0) == 1;
+        var ink = widgetLight ? Hex("#111114") : Ink;
+        var dim = widgetLight ? Hex("#4A4A52") : Dim;
+        widgetTitle.Foreground = ink; widgetLine.Foreground = dim; widgetPlay.Foreground = ink;
+        widgetTrack.Background = widgetLight ? Hex("#26000000") : Hex("#33FFFFFF");
+
+        bool one = prefs.WidgetLines == "one";
+        widgetTitle.FontSize = one ? 13 : 12; widgetLine.FontSize = 11;
+        widgetLine.Visibility = one ? Visibility.Collapsed : Visibility.Visible;
+        widgetCover.CornerRadius = new CornerRadius(prefs.WidgetShape == "circle" ? 15 : 8);
+        widgetBody.CornerRadius = new CornerRadius(prefs.WidgetStyle == "clear" ? 8 : 12);
         widgetCover.Visibility = prefs.WidgetCover ? Visibility.Visible : Visibility.Collapsed;
         widgetWords.Visibility = prefs.WidgetText ? Visibility.Visible : Visibility.Collapsed;
         widgetPlay.Visibility = prefs.WidgetPlay ? Visibility.Visible : Visibility.Collapsed;
+        PaintWidget();
+        UpdateWidget();
+    }
+
+    static Brush Wash(Color c, byte alpha) { return new SolidColorBrush(Color.FromArgb(alpha, c.R, c.G, c.B)); }
+
+    // The strip's own surface: nothing, a frosted capsule, a wash of the accent, or just an outline.
+    void PaintWidget()
+    {
+        Brush rest = Hex("#01000000"), hot = Hex("#22808088"), edge = Brushes.Transparent; // almost clear still catches the mouse
+        var c = accent.Color;
+        switch (prefs.WidgetStyle)
+        {
+            case "frost":
+                rest = Hex(widgetLight ? "#8CFFFFFF" : "#2BFFFFFF"); hot = Hex(widgetLight ? "#CCFFFFFF" : "#47FFFFFF");
+                edge = Hex(widgetLight ? "#26000000" : "#2EFFFFFF");
+                break;
+            case "accent":
+                rest = Wash(c, 0x38); hot = Wash(c, 0x5A); edge = Wash(c, 0x99);
+                break;
+            case "outline":
+                edge = Hex(widgetLight ? "#66000000" : "#70FFFFFF");
+                break;
+        }
+        widgetBody.Background = widgetHot ? hot : rest;
+        widgetBody.BorderBrush = edge;
     }
 
     // A click opens or closes the island; pulling the strip sideways moves it along the taskbar.
@@ -168,7 +220,7 @@ partial class Islet
     void WidgetMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
         Spot p;
-        if (!widgetPressed || e.LeftButton != System.Windows.Input.MouseButtonState.Pressed || !GetCursorPos(out p)) return;
+        if (prefs.WidgetLock || !widgetPressed || e.LeftButton != System.Windows.Input.MouseButtonState.Pressed || !GetCursorPos(out p)) return;
         var source = PresentationSource.FromVisual(this);
         if (source == null) return;
         double moved = (p.X - dragFromX) * source.CompositionTarget.TransformFromDevice.M11;
@@ -185,6 +237,17 @@ partial class Islet
         widgetBody.ReleaseMouseCapture();
         if (widgetDragging) { widgetDragging = false; EnsureWidget(); SavePrefs(); return; }
         if (expanded) Expand(false); else OpenFor(6);
+    }
+
+    // Right-click locks the strip in place or frees it again, and says which on the strip itself.
+    void WidgetLockToggle(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        prefs.WidgetLock = !prefs.WidgetLock;
+        widgetFlash = prefs.WidgetLock ? new[] { "Locked in place", "Right-click to unlock" } : new[] { "Unlocked", "Drag it, right-click to lock" };
+        widgetFlashEnd = DateTime.Now.AddSeconds(2.5);
+        UpdateWidget();
+        SavePrefs();
+        e.Handled = true;
     }
 
     // Docked means the island lives on the taskbar: nothing at the top, and it opens upwards.
@@ -248,11 +311,35 @@ partial class Islet
 
     void UpdateWidget()
     {
-        if (widget == null) return;
+        if (widgetBody.Child == null) return;
         bool idle = title.Text == "Nothing is playing";
-        widgetTitle.Text = timerEnd != null ? glance.Text : idle ? "Islet" : title.Text;
-        widgetLine.Text = idle ? "Nothing is playing" : pillLine.Length > 0 ? pillLine : artist.Text;
+        string first = timerEnd != null ? glance.Text : idle ? "Islet" : title.Text;
+        string second = idle ? "Nothing is playing" : pillLine.Length > 0 ? pillLine : artist.Text;
+        if (widgetFlash != null && DateTime.Now < widgetFlashEnd) { first = widgetFlash[0]; second = widgetFlash[1]; }
+        string key = prefs.WidgetLines + "|" + first + "|" + second;
+        if (key != widgetShown)
+        {
+            widgetShown = key;
+            if (prefs.WidgetLines == "one")
+            {
+                widgetTitle.Inlines.Clear();
+                widgetTitle.Inlines.Add(new System.Windows.Documents.Run(first));
+                widgetTitle.Inlines.Add(new System.Windows.Documents.Run("  ·  " + second) { FontWeight = FontWeights.Normal, Foreground = widgetLine.Foreground });
+            }
+            else { widgetTitle.Text = first; widgetLine.Text = second; }
+        }
         widgetCover.Background = cover.Background;
         ((Icon)widgetPlay.Content).Kind = playing ? "pause" : "play";
+
+        double total = trackLength.TotalSeconds;
+        bool showLine = prefs.WidgetProgress && !idle && total > 0;
+        widgetTrack.Visibility = showLine ? Visibility.Visible : Visibility.Collapsed;
+        widgetRow.Margin = new Thickness(6, 0, 4, showLine ? 5 : 0); // lifts the content clear of the line
+        if (showLine)
+        {
+            double at = trackAt.TotalSeconds + (playing ? (DateTime.Now - trackStamp).TotalSeconds : 0);
+            widgetScale.BeginAnimation(ScaleTransform.ScaleXProperty, new System.Windows.Media.Animation.DoubleAnimation(Math.Max(0, Math.Min(1, at / total)), TimeSpan.FromMilliseconds(500)));
+        }
+        PaintWidget(); // the accent may have moved with the cover
     }
 }
