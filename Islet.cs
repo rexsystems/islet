@@ -154,14 +154,15 @@ partial class Islet : Window
         Content = root;
         WatchPointer();
 
-        shell.MouseEnter += delegate { intent.Start(); };
+        shell.MouseEnter += delegate { StartIntent(); };
         shell.MouseLeave += delegate { intent.Stop(); };
+        shell.MouseLeftButtonUp += delegate { if (!expanded) { intent.Stop(); OpenFor(3); } };
         intent.Tick += delegate { intent.Stop(); Expand(true); };
         watch.Tick += delegate
         {
             var now = DateTime.Now;
             if (PointerOver()) { lastOver = now; holdUntil = now; }
-            else if (now > holdUntil && now - lastOver > TimeSpan.FromMilliseconds(400)) Expand(false);
+            else if (now > holdUntil && now - lastOver > TimeSpan.FromMilliseconds(prefs.CloseDelay)) Expand(false);
         };
         KeyDown += (s, e) =>
         {
@@ -187,6 +188,14 @@ partial class Islet : Window
         if (OverWidget(p.X, p.Y)) return true;
         var at = shell.PointFromScreen(new Point(p.X, p.Y));
         return root.Visibility == Visibility.Visible && at.X >= 0 && at.Y >= -8 && at.X <= shell.ActualWidth && at.Y <= shell.ActualHeight + 10;
+    }
+
+    // Hover opens after a short wait that is set in Settings; in click mode only a click opens.
+    void StartIntent()
+    {
+        if (prefs.OpenBy != "hover") return;
+        intent.Interval = TimeSpan.FromMilliseconds(Math.Max(1, prefs.HoverDelay));
+        intent.Start();
     }
 
     void OpenFor(int seconds)
@@ -417,7 +426,7 @@ partial class Islet : Window
             root.Opacity = banner != None ? 1 : Math.Max(0, Math.Min(1, (h - Bar) / 90));
         }
         else { root.Visibility = Visibility.Visible; root.Opacity = 1; }
-        glass.Draw((Wide + 60 - w) / 2, Docked ? Height - 8 - h : 8, w, h, corner);
+        glass.Draw((Wide + 60 - w) / 2, Docked ? Height - 8 - h : prefs.TopGap, w, h, corner);
     }
 
     void StartGlass()

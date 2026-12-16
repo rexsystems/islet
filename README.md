@@ -26,7 +26,10 @@ Hover the pill to open it, or press Ctrl+Alt+I. It closes on its own.
 - Two looks: liquid glass or classic black.
 - Lives at the top of the screen, or as a strip on the taskbar that opens upwards. The strip is a window owned by the taskbar, so nothing is injected into Explorer.
 - A switch decides whether Islet shows up in screenshots and screen sharing. Hidden, the glass also stays live while the island is open.
-- Start with Windows, and a settings page.
+- Start with Windows, and a settings page with four tabs: Look, Place, Open and More.
+- Open it on hover, with a wait you choose, or only on click. Set how long it stays after the pointer leaves.
+- Taskbar strip: sit it on the left, centre or right, nudge it, change its width, hide the cover, the words or the play button, or drag it anywhere along the taskbar.
+- Pick the accent colour, the distance from the top of the screen and a sideways shift for the pill.
 - On Windows: pick the monitor or let the island follow the mouse; hide for fullscreen games and films; a file shelf (drag files in, drag them out later); CPU, memory and network readings; a pop-up for Caps Lock and Num Lock; scroll over the island for volume, over the timer to set any length; middle click for play or pause.
 
 ## Tarn and Azalea

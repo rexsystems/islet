@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
@@ -16,7 +17,30 @@ partial class Islet
         public bool Glass = true, Clear = false, CoverColor = true, SongPopup = true, VolumePopup = true,
             Clipboard = true, Lyrics = true, LyricsInPill = true, Screenshots = true, InTaskbar = false, Spectrum = true, HideFullscreen = true, Stats = true, Shelf = true, KeyPopup = true;
         public string Monitor = ""; // empty for the main screen, "mouse", or a device name
+        public string OpenBy = "hover"; // "hover" or "click"
+        public int HoverDelay = 90, CloseDelay = 400; // milliseconds
+        public string Accent = "#FFB547"; // used when the colour does not come from the cover
+        public int TopGap = 8, PillShift = 0; // top of screen: distance from the edge, sideways shift
+        public string WidgetAnchor = "auto"; // "auto", "left", "center" or "right"
+        public int WidgetOffset = 0, WidgetWidth = 260; // taskbar strip
+        public bool WidgetCover = true, WidgetText = true, WidgetPlay = true;
+
+        // A hand-edited file can hold any number; keep each inside what the sliders allow.
+        public void Clamp()
+        {
+            HoverDelay = Math.Max(0, Math.Min(800, HoverDelay));
+            CloseDelay = Math.Max(100, Math.Min(3000, CloseDelay));
+            TopGap = Math.Max(0, Math.Min(80, TopGap));
+            PillShift = Math.Max(-600, Math.Min(600, PillShift));
+            WidgetOffset = Math.Max(-1200, Math.Min(1200, WidgetOffset));
+            WidgetWidth = Math.Max(140, Math.Min(480, WidgetWidth));
+            if (OpenBy != "hover" && OpenBy != "click") OpenBy = "hover";
+            if (Array.IndexOf(new[] { "auto", "left", "center", "right" }, WidgetAnchor) < 0) WidgetAnchor = "auto";
+        }
     }
+
+    static readonly string[] Accents = { "#FFB547", "#FF6B6B", "#FF7AB6", "#A78BFA", "#5AA9FF", "#3DDBD9", "#5EE08A", "#F2F2F2" };
+    static readonly string[] AccentNames = { "Amber", "Coral", "Pink", "Violet", "Blue", "Cyan", "Green", "White" };
 
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     static readonly string PrefsFile = System.IO.Path.Combine(
@@ -38,10 +62,13 @@ partial class Islet
                 var parts = line.Split('=');
                 var field = typeof(Prefs).GetField(parts[0]);
                 bool value;
+                int number;
                 if (field == null || parts.Length != 2) continue;
                 if (field.FieldType == typeof(string)) field.SetValue(prefs, parts[1]);
+                else if (field.FieldType == typeof(int)) { if (int.TryParse(parts[1], out number)) field.SetValue(prefs, number); }
                 else if (bool.TryParse(parts[1], out value)) field.SetValue(prefs, value);
             }
+            prefs.Clamp();
         }
         catch (IOException) { settingsNote.Text = "Could not read your saved settings. Using the defaults."; }
         catch (UnauthorizedAccessException) { settingsNote.Text = "Could not read your saved settings. Using the defaults."; }
@@ -80,9 +107,15 @@ partial class Islet
         catch (UnauthorizedAccessException) { settingsNote.Text = "Windows did not allow changing the startup list."; }
     }
 
+    Color ChosenAccent()
+    {
+        try { return (Color)ColorConverter.ConvertFromString(prefs.Accent); }
+        catch (FormatException) { return Amber; }
+    }
+
     void ApplyAccent()
     {
-        var target = prefs.CoverColor && coverColor != null ? coverColor.Value : Amber;
+        var target = prefs.CoverColor && coverColor != null ? coverColor.Value : ChosenAccent();
         glass.Tinted = prefs.CoverColor && coverColor != null;
         if (target == appliedColor) return;
         appliedColor = target;
@@ -130,38 +163,238 @@ partial class Islet
         header.Children.Add(heading);
         settingsPage.Children.Add(header);
 
-        BuildPicker("Liquid glass", "Classic black", () => prefs.Glass, v => prefs.Glass = v);
-        BuildPicker("Top of screen", "In the taskbar", () => !prefs.InTaskbar, v => prefs.InTaskbar = !v);
-        settingsPage.Children.Add(screenRow);
+        var names = new[] { "Look", "Place", "Open", "More" };
+        var pages = new StackPanel[names.Length];
+        var tabs = new Button[names.Length];
+        var tabRow = new UniformGrid { Columns = names.Length, Margin = new Thickness(0, 0, 0, 8) };
+        Action markTabs = () =>
+        {
+            for (int i = 0; i < names.Length; i++)
+            {
+                bool on = i == settingsTab;
+                pages[i].Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+                tabs[i].Background = on ? (Brush)accent : Raised;
+                tabs[i].Foreground = on ? Surface : Ink;
+                Label(tabs[i], names[i] + (on ? ", selected" : ""));
+                tabs[i].ToolTip = null;
+            }
+        };
+        for (int i = 0; i < names.Length; i++)
+        {
+            int index = i;
+            pages[i] = new StackPanel();
+            tabs[i] = Btn(names[i], () => { settingsTab = index; markTabs(); FadeIn(pages[index]); Refit(); });
+            tabs[i].Margin = new Thickness(2, 0, 2, 0);
+            tabRow.Children.Add(tabs[i]);
+            settingsPage.Children.Add(pages[i]);
+        }
+        settingsPage.Children.Insert(1, tabRow);
+
+        var look = pages[0];
+        BuildPicker(look, "Liquid glass", "Classic black", () => prefs.Glass, v => prefs.Glass = v);
+        var lookSwitches = new UniformGrid { Columns = 2 };
+        Toggle(lookSwitches, "Clear glass", "Less frost", () => prefs.Clear, v => { prefs.Clear = v; ApplyPrefs(); });
+        Toggle(lookSwitches, "Colour from album art", "Tint from the cover", () => prefs.CoverColor, v => { prefs.CoverColor = v; ApplyPrefs(); });
+        Toggle(lookSwitches, "Show in screenshots", "Photos and screen share", () => prefs.Screenshots, v => { prefs.Screenshots = v; ApplyPrefs(); });
+        Toggle(lookSwitches, "Equalizer by frequency", "Bars go from bass to treble", () => prefs.Spectrum, v => { prefs.Spectrum = v; ApplyPrefs(); });
+        Toggle(lookSwitches, "New song pop-up", "When the track changes", () => prefs.SongPopup, v => { prefs.SongPopup = v; ApplyPrefs(); });
+        Toggle(lookSwitches, "Volume pop-up", "When the level changes", () => prefs.VolumePopup, v => { prefs.VolumePopup = v; ApplyPrefs(); });
+        Toggle(lookSwitches, "Lock key pop-up", "Caps Lock and Num Lock", () => prefs.KeyPopup, v => { prefs.KeyPopup = v; ApplyPrefs(); });
+        look.Children.Add(lookSwitches);
+        Section(look, "Accent", "Shown when the cover has no colour, or Colour from album art is off.");
+        BuildSwatches(look);
+
+        var place = pages[1];
+        BuildPicker(place, "Top of screen", "In the taskbar", () => !prefs.InTaskbar, v => prefs.InTaskbar = !v);
+        place.Children.Add(screenRow);
         BuildScreens();
+        Section(place, "Top of screen", null);
+        Slider(place, "Distance from the top", 0, 80, 2, () => prefs.TopGap, v => prefs.TopGap = v, v => v + " px", ApplyLayout);
+        Slider(place, "Shift sideways", -600, 600, 10, () => prefs.PillShift, v => prefs.PillShift = v, v => v == 0 ? "Centred" : v + " px", ApplyLayout);
+        Section(place, "Taskbar strip", "You can also drag the strip itself along the taskbar.");
+        Choices(place, new[] { "Auto", "Left", "Centre", "Right" }, new[] { "auto", "left", "center", "right" },
+            () => prefs.WidgetAnchor, v => { prefs.WidgetAnchor = v; prefs.WidgetOffset = 0; ApplyPrefs(); });
+        Slider(place, "Nudge along the taskbar", -1200, 1200, 10, () => prefs.WidgetOffset, v => prefs.WidgetOffset = v, v => v == 0 ? "None" : v + " px", ApplyLayout);
+        Slider(place, "Strip width", 140, 480, 10, () => prefs.WidgetWidth, v => prefs.WidgetWidth = v, v => v + " px", ApplyLayout);
+        var stripSwitches = new UniformGrid { Columns = 2 };
+        Toggle(stripSwitches, "Cover", "Album art on the strip", () => prefs.WidgetCover, v => { prefs.WidgetCover = v; ApplyPrefs(); });
+        Toggle(stripSwitches, "Title and artist", "The words on the strip", () => prefs.WidgetText, v => { prefs.WidgetText = v; ApplyPrefs(); });
+        Toggle(stripSwitches, "Play button", "On the strip", () => prefs.WidgetPlay, v => { prefs.WidgetPlay = v; ApplyPrefs(); });
+        Toggle(stripSwitches, "Hide in fullscreen", "Games and films", () => prefs.HideFullscreen, v => { prefs.HideFullscreen = v; ApplyPrefs(); });
+        place.Children.Add(stripSwitches);
 
-        var switches = new UniformGrid { Columns = 2, Margin = new Thickness(0, 6, 0, 0) };
-        Toggle(switches, "Start with Windows", "Open at sign in", StartsWithWindows, SetStartWithWindows);
-        Toggle(switches, "Clear glass", "Less frost", () => prefs.Clear, v => { prefs.Clear = v; ApplyPrefs(); });
-        Toggle(switches, "Colour from album art", "Tint from the cover", () => prefs.CoverColor, v => { prefs.CoverColor = v; ApplyPrefs(); });
-        Toggle(switches, "New song pop-up", "When the track changes", () => prefs.SongPopup, v => { prefs.SongPopup = v; ApplyPrefs(); });
-        Toggle(switches, "Volume pop-up", "When the level changes", () => prefs.VolumePopup, v => { prefs.VolumePopup = v; ApplyPrefs(); });
-        Toggle(switches, "Clipboard history", "Off also forgets it", () => prefs.Clipboard, v => { prefs.Clipboard = v; ApplyPrefs(); });
-        Toggle(switches, "Lyrics", "Sends song to lrclib.net", () => prefs.Lyrics, v => { prefs.Lyrics = v; ApplyPrefs(); });
-        Toggle(switches, "Lyrics in the pill", "While closed", () => prefs.LyricsInPill, v => { prefs.LyricsInPill = v; ApplyPrefs(); });
-        Toggle(switches, "Show in screenshots", "Photos and screen share", () => prefs.Screenshots, v => { prefs.Screenshots = v; ApplyPrefs(); });
-        Toggle(switches, "Equalizer by frequency", "Bars go from bass to treble", () => prefs.Spectrum, v => { prefs.Spectrum = v; ApplyPrefs(); });
-        Toggle(switches, "Hide in fullscreen", "Games and films", () => prefs.HideFullscreen, v => { prefs.HideFullscreen = v; ApplyPrefs(); });
-        Toggle(switches, "System readings", "CPU, memory, network", () => prefs.Stats, v => { prefs.Stats = v; ApplyPrefs(); });
-        Toggle(switches, "File shelf", "Drag files in and out", () => prefs.Shelf, v => { prefs.Shelf = v; ApplyPrefs(); });
-        Toggle(switches, "Lock key pop-up", "Caps Lock and Num Lock", () => prefs.KeyPopup, v => { prefs.KeyPopup = v; ApplyPrefs(); });
-        settingsPage.Children.Add(switches);
+        var open = pages[2];
+        Section(open, "Open the island by", "In hover mode a click opens it at once. Ctrl+Alt+I works in both.");
+        Choices(open, new[] { "Hover", "Click" }, new[] { "hover", "click" }, () => prefs.OpenBy, v => { prefs.OpenBy = v; ApplyPrefs(); });
+        Slider(open, "Hover wait", 0, 800, 10, () => prefs.HoverDelay, v => prefs.HoverDelay = v, v => v == 0 ? "None" : v + " ms", null);
+        Slider(open, "Close delay", 100, 3000, 50, () => prefs.CloseDelay, v => prefs.CloseDelay = v, v => (v / 1000.0).ToString("0.0") + " s", null);
+        var openSwitches = new UniformGrid { Columns = 2, Margin = new Thickness(0, 6, 0, 0) };
+        Toggle(openSwitches, "Start with Windows", "Open at sign in", StartsWithWindows, SetStartWithWindows);
+        open.Children.Add(openSwitches);
 
-        Connection("Tarn", "Like, shuffle, repeat and up next", true);
-        Connection("Azalea", "Your servers, one click to copy ssh", false);
+        var more = pages[3];
+        var moreSwitches = new UniformGrid { Columns = 2 };
+        Toggle(moreSwitches, "Clipboard history", "Off also forgets it", () => prefs.Clipboard, v => { prefs.Clipboard = v; ApplyPrefs(); });
+        Toggle(moreSwitches, "Lyrics", "Sends song to lrclib.net", () => prefs.Lyrics, v => { prefs.Lyrics = v; ApplyPrefs(); });
+        Toggle(moreSwitches, "Lyrics in the pill", "While closed", () => prefs.LyricsInPill, v => { prefs.LyricsInPill = v; ApplyPrefs(); });
+        Toggle(moreSwitches, "System readings", "CPU, memory, network", () => prefs.Stats, v => { prefs.Stats = v; ApplyPrefs(); });
+        Toggle(moreSwitches, "File shelf", "Drag files in and out", () => prefs.Shelf, v => { prefs.Shelf = v; ApplyPrefs(); });
+        more.Children.Add(moreSwitches);
+        Connection(more, "Tarn", "Like, shuffle, repeat and up next", true);
+        Connection(more, "Azalea", "Your servers, one click to copy ssh", false);
 
+        markTabs();
         settingsNote.Margin = new Thickness(8, 4, 8, 0);
         settingsNote.TextWrapping = TextWrapping.Wrap;
         settingsPage.Children.Add(settingsNote);
     }
 
+    int settingsTab;
+
+    // Moves the strip and the island to match a slider while it is dragged.
+    void ApplyLayout()
+    {
+        EnsureWidget();
+        Paint();
+    }
+
+    void Section(Panel into, string heading, string hint)
+    {
+        var label = Text(heading, 12, Ink);
+        label.FontWeight = FontWeights.SemiBold;
+        label.Margin = new Thickness(8, 10, 8, hint == null ? 4 : 0);
+        into.Children.Add(label);
+        if (hint == null) return;
+        var note = Text(hint, 11, Dim);
+        note.TextWrapping = TextWrapping.Wrap; note.Margin = new Thickness(8, 1, 8, 5);
+        into.Children.Add(note);
+    }
+
+    // A row of choices, the chosen one filled with the accent.
+    void Choices(Panel into, string[] names, string[] values, Func<string> get, Action<string> set)
+    {
+        var row = new UniformGrid { Columns = names.Length, Margin = new Thickness(0, 0, 0, 6) };
+        var buttons = new Button[names.Length];
+        Action mark = () =>
+        {
+            for (int i = 0; i < names.Length; i++)
+            {
+                bool on = values[i] == get();
+                buttons[i].Background = on ? (Brush)accent : Raised;
+                buttons[i].Foreground = on ? Surface : Ink;
+                Label(buttons[i], names[i] + (on ? ", selected" : ""));
+                buttons[i].ToolTip = null;
+            }
+        };
+        for (int i = 0; i < names.Length; i++)
+        {
+            int index = i;
+            buttons[i] = Btn(names[i], () => { set(values[index]); mark(); });
+            buttons[i].Margin = new Thickness(2, 0, 2, 0);
+            row.Children.Add(buttons[i]);
+        }
+        mark();
+        into.Children.Add(row);
+    }
+
+    void BuildSwatches(Panel into)
+    {
+        var row = new UniformGrid { Columns = Accents.Length, Margin = new Thickness(0, 0, 0, 4) };
+        var buttons = new Button[Accents.Length];
+        Action mark = () =>
+        {
+            for (int i = 0; i < Accents.Length; i++)
+            {
+                bool on = string.Equals(prefs.Accent, Accents[i], StringComparison.OrdinalIgnoreCase);
+                buttons[i].Content = on ? new Ellipse { Width = 8, Height = 8, Fill = Surface } : null;
+                Label(buttons[i], AccentNames[i] + (on ? ", selected" : ""));
+                buttons[i].ToolTip = AccentNames[i];
+            }
+        };
+        for (int i = 0; i < Accents.Length; i++)
+        {
+            int index = i;
+            buttons[i] = Btn(null, () => { prefs.Accent = Accents[index]; ApplyAccent(); SavePrefs(); mark(); });
+            buttons[i].Background = Hex(Accents[i]);
+            buttons[i].Tag = new CornerRadius(15);
+            buttons[i].Height = 30; buttons[i].Margin = new Thickness(3, 0, 3, 0);
+            row.Children.Add(buttons[i]);
+        }
+        mark();
+        into.Children.Add(row);
+    }
+
+    // A drag bar with the arrow keys, Home, End and Page keys as the keyboard route. live runs while moving.
+    void Slider(Panel into, string label, int min, int max, int step, Func<int> read, Action<int> write, Func<int, string> show, Action live)
+    {
+        var value = Text("", 12, Dim);
+        var head = new DockPanel { Margin = new Thickness(8, 6, 8, 2) };
+        DockPanel.SetDock(value, Dock.Right);
+        head.Children.Add(value);
+        head.Children.Add(Text(label, 12.5, Ink));
+
+        var rail = new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = Raised, VerticalAlignment = VerticalAlignment.Center };
+        var fill = new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = accent,
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+        var thumb = new Ellipse { Width = 16, Height = 16, Fill = Brushes.White, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+        var track = new Grid { Height = 24, Background = Brushes.Transparent, Focusable = true, FocusVisualStyle = null, Cursor = System.Windows.Input.Cursors.Hand };
+        track.Children.Add(rail); track.Children.Add(fill); track.Children.Add(thumb);
+        var frame = new Border { BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(10), BorderBrush = Brushes.Transparent,
+            Margin = new Thickness(6, 0, 6, 4), Child = track };
+
+        Action draw = () =>
+        {
+            double span = Math.Max(0, track.ActualWidth - 16);
+            double at = (Math.Max(min, Math.Min(max, read())) - min) / (double)(max - min) * span;
+            thumb.Margin = new Thickness(at, 0, 0, 0);
+            fill.Width = at + 8;
+            value.Text = show(read());
+            System.Windows.Automation.AutomationProperties.SetName(track, label + ", " + value.Text);
+        };
+        Action<int> set = v =>
+        {
+            v = Math.Max(min, Math.Min(max, v));
+            if (v == read()) return;
+            write(v);
+            if (live != null) live();
+            draw();
+        };
+        Action<double> fromX = x =>
+        {
+            double span = Math.Max(1, track.ActualWidth - 16);
+            double f = Math.Max(0, Math.Min(1, (x - 8) / span));
+            set(min + (int)Math.Round(f * (max - min) / step) * step);
+        };
+
+        track.SizeChanged += delegate { draw(); };
+        track.MouseLeftButtonDown += (s, e) => { track.Focus(); track.CaptureMouse(); fromX(e.GetPosition(track).X); e.Handled = true; };
+        track.MouseMove += (s, e) => { if (track.IsMouseCaptured) fromX(e.GetPosition(track).X); };
+        track.MouseLeftButtonUp += delegate { if (track.IsMouseCaptured) { track.ReleaseMouseCapture(); SavePrefs(); } };
+        track.GotKeyboardFocus += delegate { frame.BorderBrush = Ink; };
+        track.LostKeyboardFocus += delegate { frame.BorderBrush = Brushes.Transparent; };
+        track.KeyDown += (s, e) =>
+        {
+            int now = read();
+            switch (e.Key)
+            {
+                case Key.Left: case Key.Down: set(now - step); break;
+                case Key.Right: case Key.Up: set(now + step); break;
+                case Key.PageDown: set(now - step * 5); break;
+                case Key.PageUp: set(now + step * 5); break;
+                case Key.Home: set(min); break;
+                case Key.End: set(max); break;
+                default: return;
+            }
+            SavePrefs();
+            e.Handled = true;
+        };
+        draw();
+        into.Children.Add(head);
+        into.Children.Add(frame);
+    }
+
     // Two choices side by side, the chosen one filled with the accent.
-    void BuildPicker(string first, string second, Func<bool> isFirst, Action<bool> setFirst)
+    void BuildPicker(Panel into, string first, string second, Func<bool> isFirst, Action<bool> setFirst)
     {
         var row = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 6) };
         Button one = null, two = null;
@@ -180,10 +413,10 @@ partial class Islet
         one.Margin = new Thickness(0, 0, 3, 0); two.Margin = new Thickness(3, 0, 0, 0);
         row.Children.Add(one); row.Children.Add(two);
         mark();
-        settingsPage.Children.Add(row);
+        into.Children.Add(row);
     }
 
-    void Connection(string name, string hint, bool isTarn)
+    void Connection(Panel into, string name, string hint, bool isTarn)
     {
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         words.Children.Add(Text(name, 13, Ink));
@@ -214,7 +447,7 @@ partial class Islet
         DockPanel.SetDock(action, Dock.Right);
         row.Children.Add(action);
         row.Children.Add(words);
-        settingsPage.Children.Add(row);
+        into.Children.Add(row);
     }
 
     void Toggle(Panel into, string label, string hint, Func<bool> read, Action<bool> write)

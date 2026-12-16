@@ -20,6 +20,9 @@ partial class Islet
     readonly Border widgetCover = new Border(), widgetBody = new Border();
     readonly TextBlock widgetTitle = new TextBlock(), widgetLine = new TextBlock();
     Button widgetPlay;
+    StackPanel widgetWords;
+    bool widgetDragging, widgetPressed;
+    int dragFromX, dragFromOffset;
 
     static int ExplorerSetting(string key, string name, int fallback)
     {
@@ -44,6 +47,7 @@ partial class Islet
         if (prefs.InTaskbar && taskbar != IntPtr.Zero)
         {
             if (widget == null) CreateWidget(taskbar);
+            ApplyWidgetLook();
             PlaceWidget(taskbar);
         }
         PlaceIsland(taskbar);
@@ -64,7 +68,7 @@ partial class Islet
             widgetPlay = IconButton("play", "Play or pause from the taskbar", 30, 16, () => MediaKey(0xB3));
             DockPanel.SetDock(widgetPlay, Dock.Right);
             row.Children.Add(widgetPlay);
-            var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var words = widgetWords = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             widgetTitle.FontSize = 12; widgetTitle.FontWeight = FontWeights.SemiBold; widgetLine.FontSize = 11;
             widgetTitle.TextTrimming = widgetLine.TextTrimming = TextTrimming.CharacterEllipsis;
             words.Children.Add(widgetTitle); words.Children.Add(widgetLine);
@@ -72,9 +76,11 @@ partial class Islet
             widgetBody.Child = row;
             widgetBody.CornerRadius = new CornerRadius(8);
             widgetBody.Background = Hex("#01000000"); // almost clear, but still catches the mouse
-            widgetBody.MouseEnter += delegate { widgetBody.Background = Hex("#22808088"); intent.Start(); };
+            widgetBody.MouseEnter += delegate { widgetBody.Background = Hex("#22808088"); StartIntent(); };
             widgetBody.MouseLeave += delegate { widgetBody.Background = Hex("#01000000"); intent.Stop(); };
-            widgetBody.MouseLeftButtonUp += delegate { if (expanded) Expand(false); else OpenFor(6); };
+            widgetBody.MouseLeftButtonDown += WidgetDown;
+            widgetBody.MouseMove += WidgetMove;
+            widgetBody.MouseLeftButtonUp += WidgetUp;
             widgetBody.MouseWheel += (s, e) => { MediaKey((byte)(e.Delta > 0 ? 0xAF : 0xAE)); e.Handled = true; };
         }
         widgetTitle.Foreground = ink; widgetLine.Foreground = dim; widgetPlay.Foreground = ink;
@@ -83,7 +89,7 @@ partial class Islet
         {
             Title = "Islet on the taskbar", WindowStyle = WindowStyle.None, AllowsTransparency = true,
             Background = Brushes.Transparent, ShowInTaskbar = false, ShowActivated = false, Topmost = true,
-            ResizeMode = ResizeMode.NoResize, Width = 260, Height = 40, Content = widgetBody, FontFamily = FontFamily
+            ResizeMode = ResizeMode.NoResize, Width = prefs.WidgetWidth, Height = 40, Content = widgetBody, FontFamily = FontFamily
         };
         widgetOwner = taskbar;
         var helper = new WindowInteropHelper(widget);
@@ -110,18 +116,72 @@ partial class Islet
         double left = bar.Left * toUnits.M11, top = bar.Top * toUnits.M22;
         double tall = (bar.Bottom - bar.Top) * toUnits.M22;
 
-        double x;
-        if (ExplorerSetting(@"Explorer\Advanced", "TaskbarAl", 1) == 0)
-        {
-            // Icons on the left: sit just before the notification area.
-            var area = FindWindowEx(taskbar, IntPtr.Zero, "TrayNotifyWnd", null);
-            x = GetWindowRect(area, out tray) ? tray.Left * toUnits.M11 - 268 : bar.Right * toUnits.M11 - 470; // other monitors show only a clock
-        }
-        else x = left + (ExplorerSetting(@"Explorer\Advanced", "TaskbarDa", 1) == 1 ? 180 : 8); // clear of the Widgets button
+        double right = bar.Right * toUnits.M11;
+        var area = FindWindowEx(taskbar, IntPtr.Zero, "TrayNotifyWnd", null);
+        double trayLeft = GetWindowRect(area, out tray) ? tray.Left * toUnits.M11 : right - 210; // other monitors show only a clock
+        double startEdge = left + (ExplorerSetting(@"Explorer\Advanced", "TaskbarDa", 1) == 1 ? 180 : 8); // clear of the Widgets button
+        double w = prefs.WidgetWidth;
 
+        double x;
+        switch (prefs.WidgetAnchor)
+        {
+            case "left": x = startEdge; break;
+            case "center": x = (left + right - w) / 2; break;
+            case "right": x = trayLeft - w - 8; break;
+            default:
+                // Icons on the left leave the middle free; centred icons leave the left edge free.
+                x = ExplorerSetting(@"Explorer\Advanced", "TaskbarAl", 1) == 0 ? trayLeft - w - 8 : startEdge;
+                break;
+        }
+        double wanted = x + prefs.WidgetOffset;
+        x = Math.Max(left, Math.Min(right - w, wanted));
+        prefs.WidgetOffset += (int)Math.Round(x - wanted); // keeps a dragged strip from being pushed off the taskbar
+
+        widget.Width = w;
         widget.Height = Math.Max(28, tall - 8);
         widget.Left = x;
         widget.Top = top + (tall - widget.Height) / 2;
+    }
+
+    void ApplyWidgetLook()
+    {
+        if (widget == null) return;
+        widgetCover.Visibility = prefs.WidgetCover ? Visibility.Visible : Visibility.Collapsed;
+        widgetWords.Visibility = prefs.WidgetText ? Visibility.Visible : Visibility.Collapsed;
+        widgetPlay.Visibility = prefs.WidgetPlay ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // A click opens or closes the island; pulling the strip sideways moves it along the taskbar.
+    void WidgetDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        Spot p;
+        if (!GetCursorPos(out p)) return;
+        intent.Stop();
+        widgetPressed = true; widgetDragging = false;
+        dragFromX = p.X; dragFromOffset = prefs.WidgetOffset;
+        widgetBody.CaptureMouse();
+    }
+
+    void WidgetMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        Spot p;
+        if (!widgetPressed || e.LeftButton != System.Windows.Input.MouseButtonState.Pressed || !GetCursorPos(out p)) return;
+        var source = PresentationSource.FromVisual(this);
+        if (source == null) return;
+        double moved = (p.X - dragFromX) * source.CompositionTarget.TransformFromDevice.M11;
+        if (!widgetDragging && Math.Abs(moved) < 6) return;
+        if (!widgetDragging) { widgetDragging = true; if (expanded) Expand(false); }
+        prefs.WidgetOffset = dragFromOffset + (int)Math.Round(moved);
+        PlaceWidget(widgetOwner);
+    }
+
+    void WidgetUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (!widgetPressed) return;
+        widgetPressed = false;
+        widgetBody.ReleaseMouseCapture();
+        if (widgetDragging) { widgetDragging = false; EnsureWidget(); SavePrefs(); return; }
+        if (expanded) Expand(false); else OpenFor(6);
     }
 
     // Docked means the island lives on the taskbar: nothing at the top, and it opens upwards.
@@ -136,7 +196,9 @@ partial class Islet
         if (prefs.Monitor == "mouse" && expanded) return; // never jump away while in use
         var screen = TargetScreen();
         var all = screen.Bounds;
-        double left = all.Left * toUnits.M11 + (all.Width * toUnits.M11 - Width) / 2, top = all.Top * toUnits.M22;
+        double left = all.Left * toUnits.M11 + (all.Width * toUnits.M11 - Width) / 2 + prefs.PillShift, top = all.Top * toUnits.M22;
+        var edge = screen.WorkingArea;
+        left = Math.Max(edge.Left * toUnits.M11 - 30, Math.Min(edge.Right * toUnits.M11 - Width + 30, left)); // the window has 30 units of empty margin each side
         Edges bar;
         bool docked = Docked && GetWindowRect(taskbar, out bar);
         if (docked)
@@ -146,12 +208,13 @@ partial class Islet
             GetWindowRect(taskbar, out bar);
             top = bar.Top * toUnits.M22 - Height;
         }
-        bool moved = Math.Abs(Left - left) > 0.5 || Math.Abs(Top - top) > 0.5
+        var margin = docked ? new Thickness(0, 0, 0, 8) : new Thickness(0, prefs.TopGap, 0, 0);
+        bool moved = Math.Abs(Left - left) > 0.5 || Math.Abs(Top - top) > 0.5 || shell.Margin != margin
             || shell.VerticalAlignment != (docked ? VerticalAlignment.Bottom : VerticalAlignment.Top);
         if (!moved) return;
         Left = left; Top = top;
         shell.VerticalAlignment = docked ? VerticalAlignment.Bottom : VerticalAlignment.Top;
-        shell.Margin = docked ? new Thickness(0, 0, 0, 8) : new Thickness(0, 8, 0, 0);
+        shell.Margin = margin;
         glass.TopPill = !docked;
         glass.Move((int)(left * toPixels.M11), (int)(top * toPixels.M22));
         Paint();
