@@ -13,7 +13,7 @@ using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 
-// Lyrics, the Tarn row and the Azalea page.
+// Lyrics and the Tarn row.
 partial class Islet
 {
     const double LyricPill = 440;
@@ -39,15 +39,10 @@ partial class Islet
     DateTime trackStamp;
 
     Tarn tarn = Tarn.FromLink(Vault.Load("tarn"));
-    Azalea azalea = Azalea.FromText(Vault.Load("azalea"));
     readonly DockPanel tarnRow = new DockPanel();
     readonly TextBlock tarnNext = Text("", 12, Dim);
     Button heart, shuffle, repeat;
     bool askingTarn;
-
-    readonly StackPanel azaleaPage = new StackPanel();
-    readonly TextBlock azaleaNote = Text("", 12, Dim);
-    readonly UniformGrid azaleaList = new UniformGrid { Columns = 2 };
 
     static string AppPath(string folder, string exe)
     {
@@ -350,14 +345,7 @@ partial class Islet
 
     void BuildAppButtons(DockPanel foot)
     {
-        var azaleaExe = AppPath("Azalea", "azalea.exe");
         var tarnExe = AppPath("Tarn", "tarn.exe");
-        if (azalea != null || File.Exists(azaleaExe))
-        {
-            var servers = IconButton("server", "Azalea servers", 32, 18, () => { GoTo(azaleaPage); LoadHosts(); });
-            DockPanel.SetDock(servers, Dock.Right);
-            foot.Children.Add(servers);
-        }
         if (File.Exists(tarnExe))
         {
             var music = IconButton("music", "Open Tarn", 32, 18, () => Launch(tarnExe));
@@ -372,117 +360,32 @@ partial class Islet
         catch (System.ComponentModel.Win32Exception) { settingsNote.Text = "Windows could not start " + System.IO.Path.GetFileName(path) + "."; }
     }
 
-    void BuildAzaleaPage()
-    {
-        azaleaPage.Margin = new Thickness(16, 4, 16, 14);
-        azaleaPage.Visibility = Visibility.Collapsed;
-
-        var header = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-        var open = Btn("Open Azalea", () => Launch(AppPath("Azalea", "azalea.exe")));
-        open.Padding = new Thickness(14, 0, 14, 0);
-        DockPanel.SetDock(open, Dock.Right);
-        header.Children.Add(open);
-        var back = IconButton("back", "Back", 32, 16, () => GoTo(mainPage));
-        header.Children.Add(back);
-        var heading = Text("Azalea servers", 17, Ink);
-        heading.FontWeight = FontWeights.SemiBold; heading.Margin = new Thickness(8, 0, 0, 0);
-        header.Children.Add(heading);
-        azaleaPage.Children.Add(header);
-
-        azaleaNote.TextWrapping = TextWrapping.Wrap;
-        azaleaNote.Margin = new Thickness(8, 4, 8, 4);
-        azaleaPage.Children.Add(azaleaNote);
-        azaleaPage.Children.Add(azaleaList);
-    }
-
-    async void LoadHosts()
-    {
-        azaleaList.Children.Clear();
-        var link = azalea;
-        if (link == null)
-        {
-            Say("Not connected. In Azalea turn on AI tools (MCP), copy the setup command, then press Connect in Islet's settings.");
-            return;
-        }
-        Say("Asking Azalea for your servers");
-        var hosts = await Task.Run(() => link.Hosts());
-        if (hosts == null) { Say("Azalea is not answering. Check that it is open and AI tools (MCP) is on."); return; }
-        if (hosts.Count == 0) { Say("No servers saved in Azalea yet."); return; }
-
-        azaleaList.Children.Clear();
-        foreach (var item in hosts.Take(10))
-        {
-            var host = item;
-            var words = new StackPanel();
-            words.Children.Add(new TextBlock { Text = host.Name, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis });
-            words.Children.Add(new TextBlock { Text = host.User + "@" + host.Address, FontSize = 11, Foreground = Dim, TextTrimming = TextTrimming.CharacterEllipsis });
-            var row = new DockPanel();
-            row.Children.Add(words);
-            var button = Btn(row, () => ConnectVia(host));
-            button.MouseRightButtonUp += delegate { CopySsh(host); };
-            button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            button.MinHeight = 44; button.Margin = new Thickness(3);
-            Label(button, "Connect to " + host.Name);
-            button.ToolTip = "Click to connect in Azalea. Right-click copies the ssh command.";
-            azaleaList.Children.Add(button);
-        }
-        Say(hosts.Count > 10 ? "Showing 10 of " + hosts.Count + ". Click one to connect." : "Click a server to connect in Azalea.");
-    }
-
-    void Say(string note) { azaleaNote.Text = note; Refit(); }
-
-    void CopySsh(Server host)
-    {
-        // Names come from another program, so only plain characters go into a command line.
-        var plain = @"^[A-Za-z0-9._%:][A-Za-z0-9._%:\-]*$";
-        if (!Regex.IsMatch(host.User ?? "", plain) || !Regex.IsMatch(host.Address ?? "", plain))
-        {
-            Say("This server has unusual characters in its name or user, so no command was copied.");
-            return;
-        }
-        try
-        {
-            Clipboard.SetText("ssh " + host.User + "@" + host.Address + (host.Port == 22 ? "" : " -p " + host.Port));
-            Say("Copied. Paste it into a terminal.");
-        }
-        catch (COMException) { Say("The clipboard is busy. Try again."); }
-    }
-
     // Connection strings carry tokens and stay out of the clipboard history.
     static bool LooksSecret(string text)
     {
         return text.Contains("Bearer ") || Tarn.FromLink(text) != null;
     }
 
-    string Connect(bool isTarn)
+    string Connect()
     {
         string text;
         try { text = Clipboard.ContainsText() ? Clipboard.GetText() : ""; }
         catch (COMException) { return "The clipboard is busy. Try again."; }
 
-        if (isTarn)
-        {
-            var link = Tarn.FromLink(text);
-            if (link == null) return "In Tarn turn on the phone remote, copy its link, then press Connect.";
-            if (!Vault.Save("tarn", link.Saved)) return "Could not save the Tarn link.";
-            tarn = link;
-            PollTarn();
-        }
-        else
-        {
-            var link = Azalea.FromText(text);
-            if (link == null) return "In Azalea open Settings, AI tools (MCP), copy the setup command, then press Connect.";
-            if (!Vault.Save("azalea", link.Saved)) return "Could not save the Azalea connection.";
-            azalea = link;
-        }
+        var link = Tarn.FromLink(text);
+        if (link == null) return "In Tarn turn on the phone remote, copy its link, then press Connect.";
+        if (!Vault.Save("tarn", link.Saved)) return "Could not save the Tarn link.";
+        tarn = link;
+        PollTarn();
         history.Remove(text);
         ShowClips(null);
         return "";
     }
 
-    void Disconnect(bool isTarn)
+    void Disconnect()
     {
-        Vault.Save(isTarn ? "tarn" : "azalea", null);
-        if (isTarn) { tarn = null; PollTarn(); } else azalea = null;
+        Vault.Save("tarn", null);
+        tarn = null;
+        PollTarn();
     }
 }

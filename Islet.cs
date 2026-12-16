@@ -77,6 +77,9 @@ partial class Islet : Window
     DateTime? timerEnd;
     bool expanded, reading, playing;
     string coverKey;
+    int coverSum, coverBeat;
+    DateTime coverUntil;
+    readonly Dictionary<string, ImageSource> appIcons = new Dictionary<string, ImageSource>();
     // The island always closes on its own. holdUntil only delays that when it opened without the pointer.
     DateTime holdUntil, lastOver;
     readonly DispatcherTimer watch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
@@ -101,6 +104,7 @@ partial class Islet : Window
     {
         Title = "Islet";
         LoadPrefs();
+        Vault.Save("azalea", null); // the Azalea link is no longer used, so forget it
         Foreground = Ink;
         glass.Off = !prefs.Glass; glass.Clear = prefs.Clear;
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent;
@@ -223,8 +227,6 @@ partial class Islet : Window
         body.Children.Add(stack);
         BuildSettings();
         body.Children.Add(settingsPage);
-        BuildAzaleaPage();
-        body.Children.Add(azaleaPage);
 
         var hero = new DockPanel();
         cover.Width = cover.Height = 120; cover.CornerRadius = new CornerRadius(18);
@@ -342,6 +344,7 @@ partial class Islet : Window
         ApplyCapture();
         hotkeyHandle = handle;
         RegisterShortcut();
+        BuildTray();
         HwndSource.FromHwnd(handle).AddHook((IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled) =>
         {
             if (msg == 0x031D) Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(ReadClipboard));
@@ -517,6 +520,7 @@ partial class Islet : Window
         glance.Foreground = left != null ? accent : Ink;
         if (++beats % 4 == 0) EnsureWidget();
         UpdateWidget();
+        UpdateTray();
         HideForFullscreen();
         ReadStats();
         bars.Visibility = playing ? Visibility.Visible : Visibility.Collapsed;
@@ -673,13 +677,13 @@ partial class Islet : Window
             elapsed.Text = total > TimeSpan.Zero ? Stamp(at) : "";
             length.Text = total > TimeSpan.Zero ? Stamp(total) : "Live";
 
-            // Players often publish the title before the cover, so keep asking until one arrives.
+            // Players often publish the title first and keep the last cover for a moment. After a change, keep
+            // reading the picture for a while and swap it the moment its bytes differ, then check now and then.
             var key = title.Text + "|" + artist.Text;
-            if (key != coverKey)
-            {
-                if (info.Thumbnail == null) ClearCover();
-                else { await ReadCover(info.Thumbnail); coverKey = key; }
-            }
+            bool fresh = key != coverKey;
+            if (fresh) { coverKey = key; coverUntil = DateTime.Now.AddSeconds(20); }
+            if (info.Thumbnail == null) { if (fresh || coverSum != 0) ClearCover(); }
+            else if (fresh || coverSum == 0 || DateTime.Now < coverUntil || ++coverBeat % 20 == 0) await ReadCover(info.Thumbnail);
         }
         catch (Exception)
         {
@@ -701,19 +705,51 @@ partial class Islet : Window
         title.Text = "Nothing is playing"; artist.Text = note;
         album = "";
         announced = announced ?? ""; current = null; trackLength = TimeSpan.Zero; seek.Focusable = false;
+        coverKey = null;
         WantLyrics();
         playing = false; fill.BeginAnimation(FrameworkElement.WidthProperty, null); fill.Width = 0; elapsed.Text = length.Text = "";
         ((Icon)playButton.Content).Kind = "play";
         ClearCover();
     }
 
+    // No picture from the player: show the player's own icon, or a note.
     void ClearCover()
     {
-        coverKey = null;
+        coverSum = 0;
         cover.Background = Raised; miniCover.Background = Raised; bannerCover.Background = Raised;
         coverColor = null;
         ApplyAccent();
-        cover.Child = new Icon("music", 44);
+        var app = AppIconOf(current);
+        cover.Child = app != null ? (UIElement)new Image { Source = app, Width = 56, Height = 56 } : new Icon("music", 44);
+    }
+
+    // Win32 players report their exe name as the app id; Store apps have no exe to read an icon from.
+    ImageSource AppIconOf(GlobalSystemMediaTransportControlsSession session)
+    {
+        string id;
+        try { id = session == null ? null : session.SourceAppUserModelId; }
+        catch (Exception) { return null; }
+        if (string.IsNullOrEmpty(id)) return null;
+        ImageSource known;
+        if (appIcons.TryGetValue(id, out known)) return known;
+        ImageSource found = null;
+        try
+        {
+            var name = System.IO.Path.GetFileNameWithoutExtension(id);
+            foreach (var process in System.Diagnostics.Process.GetProcessesByName(name))
+            {
+                string file = null;
+                try { file = process.MainModule.FileName; } catch (Exception) { }
+                if (file == null) continue;
+                using (var icon = System.Drawing.Icon.ExtractAssociatedIcon(file))
+                    found = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                found.Freeze();
+                break;
+            }
+        }
+        catch (Exception) { }
+        appIcons[id] = found;
+        return found;
     }
 
     async Task ReadCover(IRandomAccessStreamReference source)
@@ -724,6 +760,12 @@ partial class Islet : Window
         await Wait<uint>(reader.LoadAsync(size));
         var bytes = new byte[size];
         reader.ReadBytes(bytes);
+
+        int sum = unchecked((int)2166136261);
+        foreach (var b in bytes) sum = unchecked((sum ^ b) * 16777619);
+        if (sum == 0) sum = 1;
+        if (sum == coverSum) return; // same picture as before
+        coverSum = sum;
 
         var image = new BitmapImage();
         image.BeginInit();

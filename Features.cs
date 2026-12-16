@@ -16,6 +16,9 @@ using Forms = System.Windows.Forms;
 // Monitor choice, hiding for fullscreen apps, the file shelf, system readings, lock keys and the wheel.
 partial class Islet
 {
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint process);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder name, int size);
     [DllImport("user32.dll")] static extern short GetKeyState(int key);
     [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
@@ -118,7 +121,7 @@ partial class Islet
     void HideForFullscreen()
     {
         bool idle = prefs.HideIdle && title.Text == "Nothing is playing" && timerEnd == null && banner == None;
-        bool hide = !expanded && (idle || (prefs.HideFullscreen && FullscreenInFront()));
+        bool hide = !expanded && (silenced || idle || (prefs.HideFullscreen && FullscreenInFront()));
         Opacity = hide ? 0 : 1;
         // The taskbar is gone in a fullscreen game, so the strip that sits on it goes too.
         if (widget != null) widget.Opacity = hide ? 0 : 1;

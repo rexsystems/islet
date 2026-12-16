@@ -9,7 +9,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
-// Everything Islet asks of the outside: lyrics from lrclib.net, and Tarn and Azalea on this computer.
+// Everything Islet asks of the outside: lyrics from lrclib.net, and Tarn on this computer.
 static class Web
 {
     static Web() { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; }
@@ -312,47 +312,3 @@ class Tarn
     public bool Command(string name) { return Web.Send(root + "/api/cmd", "X-Tarn-Token", token, "{\"cmd\":\"" + name + "\"}") != null; }
 }
 
-class Server { public string Id, Name, User, Address; public int Port; }
-
-// Azalea's local MCP server. Islet only ever asks it for the host list.
-class Azalea
-{
-    public readonly string Saved;
-    readonly string url, token;
-
-    Azalea(string url, string token)
-    {
-        this.url = url; this.token = token;
-        Saved = url + " Bearer " + token;
-    }
-
-    // Accepts the command or the JSON that Azalea offers to copy. Only addresses on this computer are allowed.
-    public static Azalea FromText(string text)
-    {
-        var where = Regex.Match(text ?? "", @"http://(127\.0\.0\.1|localhost):\d{2,5}/mcp");
-        var key = Regex.Match(text ?? "", @"Bearer\s+([A-Za-z0-9_\-\.\+/=]{16,})");
-        return where.Success && key.Success ? new Azalea(where.Value, key.Groups[1].Value) : null;
-    }
-
-    public List<Server> Hosts()
-    {
-        var call = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_hosts\",\"arguments\":{}}}";
-        var answer = Web.Parse(Web.Send(url, "Authorization", "Bearer " + token, call));
-        var content = Web.Get(Web.Get(answer, "result"), "content") as IEnumerable;
-        if (content == null) return null;
-        foreach (var part in content)
-        {
-            var rows = Web.Parse(Web.Text(part, "text")) as IEnumerable;
-            if (rows == null) return null;
-            var hosts = new List<Server>();
-            foreach (var row in rows)
-            {
-                int port;
-                if (!int.TryParse(Web.Text(row, "port"), out port)) port = 22;
-                hosts.Add(new Server { Id = Web.Text(row, "id"), Name = Web.Text(row, "name"), User = Web.Text(row, "username"), Address = Web.Text(row, "hostname"), Port = port });
-            }
-            return hosts;
-        }
-        return null;
-    }
-}

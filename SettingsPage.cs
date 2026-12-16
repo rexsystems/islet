@@ -179,7 +179,7 @@ partial class Islet
         header.Children.Add(heading);
         settingsPage.Children.Add(header);
 
-        var names = new[] { "Look", "Place", "Strip", "Open", "More" };
+        var names = new[] { "Look", "Place", "Strip", "Open", "More", "Windows" };
         var pages = new StackPanel[names.Length];
         var tabs = new Button[names.Length];
         var tabRow = new UniformGrid { Columns = names.Length, Margin = new Thickness(0, 0, 0, 8) };
@@ -276,8 +276,8 @@ partial class Islet
         Toggle(moreSwitches, "File shelf", "Drag files in and out", () => prefs.Shelf, v => { prefs.Shelf = v; ApplyPrefs(); });
         more.Children.Add(moreSwitches);
         Slider(more, "Lyric size", 14, 26, 1, () => prefs.LyricSize, v => prefs.LyricSize = v, v => v + " pt", LayoutLyrics);
-        Connection(more, "Tarn", "Like, shuffle, repeat and up next", true);
-        Connection(more, "Azalea", "Your servers, one click to copy ssh", false);
+        Connection(more, "Tarn", "Like, shuffle, repeat and up next");
+        BuildTweaks(pages[5]);
 
         markTabs();
         settingsNote.Margin = new Thickness(8, 4, 8, 0);
@@ -513,7 +513,7 @@ partial class Islet
         into.Children.Add(row);
     }
 
-    void Connection(Panel into, string name, string hint, bool isTarn)
+    void Connection(Panel into, string name, string hint)
     {
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         words.Children.Add(Text(name, 13, Ink));
@@ -523,7 +523,7 @@ partial class Islet
         Button action = null;
         Action mark = () =>
         {
-            bool linked = isTarn ? tarn != null : azalea != null;
+            bool linked = tarn != null;
             action.Content = linked ? "Disconnect" : "Connect";
             state.Text = linked ? "Connected" : hint;
             Label(action, (linked ? "Disconnect " : "Connect ") + name);
@@ -532,8 +532,8 @@ partial class Islet
         action = Btn("Connect", () =>
         {
             settingsNote.Text = "";
-            if (isTarn ? tarn != null : azalea != null) Disconnect(isTarn);
-            else settingsNote.Text = Connect(isTarn);
+            if (tarn != null) Disconnect();
+            else settingsNote.Text = Connect();
             mark();
             Refit();
         });
@@ -586,7 +586,7 @@ partial class Islet
 
     void ShowPage(Panel page)
     {
-        foreach (var other in new Panel[] { mainPage, settingsPage, azaleaPage })
+        foreach (var other in new Panel[] { mainPage, settingsPage })
             other.Visibility = other == page ? Visibility.Visible : Visibility.Collapsed;
     }
 
