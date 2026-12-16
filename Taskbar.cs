@@ -22,7 +22,10 @@ partial class Islet
     Button widgetPlay;
     StackPanel widgetWords;
     DockPanel widgetRow;
-    bool widgetDragging, widgetPressed, widgetHot, widgetLight;
+    bool widgetDragging, widgetPressed, widgetHot, widgetLight, compactStrip;
+    // Framework apps without an OS manifest get a compatibility version from Environment.OSVersion.
+    static readonly bool Windows11 = System.Diagnostics.FileVersionInfo.GetVersionInfo(
+        System.IO.Path.Combine(Environment.SystemDirectory, "kernel32.dll")).FileBuildPart >= 22000;
     int dragFromX, dragFromOffset;
     readonly Border widgetTrack = new Border(), widgetFill = new Border();
     readonly ScaleTransform widgetScale = new ScaleTransform(0, 1);
@@ -45,8 +48,11 @@ partial class Islet
         var screen = TargetScreen();
         placedOn = screen.DeviceName;
         var taskbar = TaskbarFor(screen);
-        // A taskbar on the side has no room for a strip: the island stays at the top.
-        if (taskbar != IntPtr.Zero && Vertical(taskbar)) taskbar = IntPtr.Zero;
+        side = taskbar != IntPtr.Zero && Vertical(taskbar);
+        Edges rect;
+        barLeft = side && GetWindowRect(taskbar, out rect) && rect.Left < screen.Bounds.Left + screen.Bounds.Width / 2;
+        if (side) widgetBody.LayoutTransform = new RotateTransform(barLeft ? -90 : 90);
+        else widgetBody.ClearValue(FrameworkElement.LayoutTransformProperty);
         barOnTop = taskbar != IntPtr.Zero && AtTop(taskbar, screen);
         if (widget != null && (!prefs.InTaskbar || taskbar != widgetOwner))
         {
@@ -132,11 +138,36 @@ partial class Islet
         var toUnits = source.CompositionTarget.TransformFromDevice;
         double left = bar.Left * toUnits.M11, top = bar.Top * toUnits.M22;
         double tall = (bar.Bottom - bar.Top) * toUnits.M22;
+        double thickness = side ? (bar.Right - bar.Left) * toUnits.M11 : tall;
+        if (thickness <= 0 || tall <= 0) return;
+        // Windows 10's small taskbar buttons leave less than 32 DIPs for the entire strip.
+        bool compact = thickness < 40;
+        if (compact != compactStrip)
+        {
+            compactStrip = compact;
+            ApplyWidgetLook();
+        }
+        double across = Math.Max(1, thickness - (compact ? 2 : 8));
+        widgetCover.Width = widgetCover.Height = widgetPlay.Width = widgetPlay.Height =
+            Math.Max(1, Math.Min(30, across - (prefs.WidgetProgress ? 7 : 2)));
+        var area = FindWindowEx(taskbar, IntPtr.Zero, "TrayNotifyWnd", null);
+        bool hasTray = GetWindowRect(area, out tray);
+
+        if (side)
+        {
+            double length = Math.Min(tall, prefs.WidgetWidth);
+            double end = hasTray ? (tray.Top - bar.Top) * toUnits.M22 - 8 : tall - 160;
+            double start = prefs.WidgetAnchor == "left" ? 64 : prefs.WidgetAnchor == "center" ? (tall - length) / 2 : end - length;
+            widget.Width = across;
+            widget.Height = length;
+            widget.Left = (bar.Left + bar.Right) * toUnits.M11 / 2 - widget.Width / 2;
+            widget.Top = top + Math.Max(0, Math.Min(tall - length, start + prefs.WidgetOffset));
+            return;
+        }
 
         double right = bar.Right * toUnits.M11;
-        var area = FindWindowEx(taskbar, IntPtr.Zero, "TrayNotifyWnd", null);
-        double trayLeft = GetWindowRect(area, out tray) ? tray.Left * toUnits.M11 : right - 210; // other monitors show only a clock
-        double startEdge = left + (ExplorerSetting(@"Explorer\Advanced", "TaskbarDa", 1) == 1 ? 180 : 8); // clear of the Widgets button
+        double trayLeft = hasTray ? tray.Left * toUnits.M11 : right - 210;
+        double startEdge = left + (Windows11 && ExplorerSetting(Advanced, "TaskbarDa", 1) == 1 ? 180 : 8);
         double w = prefs.WidgetWidth;
 
         double x;
@@ -147,7 +178,7 @@ partial class Islet
             case "right": x = trayLeft - w - 8; break;
             default:
                 // Icons on the left leave the middle free; centred icons leave the left edge free.
-                x = ExplorerSetting(@"Explorer\Advanced", "TaskbarAl", 1) == 0 ? trayLeft - w - 8 : startEdge;
+                x = !Windows11 || ExplorerSetting(Advanced, "TaskbarAl", 1) == 0 ? trayLeft - w - 8 : startEdge;
                 break;
         }
         double wanted = x + prefs.WidgetOffset;
@@ -155,7 +186,7 @@ partial class Islet
         prefs.WidgetOffset += (int)Math.Round(x - wanted); // keeps a dragged strip from being pushed off the taskbar
 
         widget.Width = w;
-        widget.Height = Math.Max(28, tall - 8);
+        widget.Height = across;
         widget.Left = x;
         widget.Top = top + (tall - widget.Height) / 2;
     }
@@ -170,7 +201,7 @@ partial class Islet
         widgetTitle.Foreground = ink; widgetLine.Foreground = dim; widgetPlay.Foreground = ink;
         widgetTrack.Background = widgetLight ? Hex("#26000000") : Hex("#33FFFFFF");
 
-        bool one = prefs.WidgetLines == "one";
+        bool one = compactStrip || prefs.WidgetLines == "one";
         widgetTitle.FontSize = one ? 13 : 12; widgetLine.FontSize = 11;
         widgetLine.Visibility = one ? Visibility.Collapsed : Visibility.Visible;
         widgetCover.CornerRadius = new CornerRadius(prefs.WidgetShape == "circle" ? 15 : 8);
@@ -213,7 +244,7 @@ partial class Islet
         if (!GetCursorPos(out p)) return;
         intent.Stop();
         widgetPressed = true; widgetDragging = false;
-        dragFromX = p.X; dragFromOffset = prefs.WidgetOffset;
+        dragFromX = side ? p.Y : p.X; dragFromOffset = prefs.WidgetOffset;
         widgetBody.CaptureMouse();
     }
 
@@ -223,7 +254,7 @@ partial class Islet
         if (prefs.WidgetLock || !widgetPressed || e.LeftButton != System.Windows.Input.MouseButtonState.Pressed || !GetCursorPos(out p)) return;
         var source = PresentationSource.FromVisual(this);
         if (source == null) return;
-        double moved = (p.X - dragFromX) * source.CompositionTarget.TransformFromDevice.M11;
+        double moved = ((side ? p.Y : p.X) - dragFromX) * source.CompositionTarget.TransformFromDevice.M11;
         if (!widgetDragging && Math.Abs(moved) < 6) return;
         if (!widgetDragging) { widgetDragging = true; if (expanded) Expand(false); }
         prefs.WidgetOffset = dragFromOffset + (int)Math.Round(moved);
@@ -250,12 +281,54 @@ partial class Islet
         e.Handled = true;
     }
 
-    // Docked means the island lives on the taskbar: nothing at the top, and it opens upwards.
     bool Docked { get { return prefs.InTaskbar && widget != null; } }
 
-    // Docked at the bottom the island grows upwards; with the taskbar at the top it hangs below it.
-    bool barOnTop;
-    bool FromBottom { get { return Docked && !barOnTop; } }
+    bool barOnTop, side, barLeft;
+    bool SideDock { get { return Docked && side; } }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct AppBarData
+    {
+        public int Size;
+        public IntPtr Window;
+        public uint Callback, Edge;
+        public Edges Rect;
+        public IntPtr Param;
+    }
+
+    [DllImport("shell32.dll")] static extern UIntPtr SHAppBarMessage(uint message, ref AppBarData data);
+    static bool AutoHide(bool? enabled = null)
+    {
+        var data = new AppBarData { Size = Marshal.SizeOf(typeof(AppBarData)), Window = FindWindow("Shell_TrayWnd", null) };
+        uint state = SHAppBarMessage(4, ref data).ToUInt32();
+        if (enabled.HasValue && data.Window != IntPtr.Zero)
+        {
+            data.Param = (IntPtr)(int)(enabled.Value ? state | 1u : state & ~1u);
+            SHAppBarMessage(10, ref data);
+            state = SHAppBarMessage(4, ref data).ToUInt32();
+        }
+        return (state & 1) != 0;
+    }
+
+    void TrackBarPosition()
+    {
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(32) };
+        Edges last = new Edges();
+        timer.Tick += delegate
+        {
+            Edges r;
+            if (!Docked || widgetDragging || !GetWindowRect(widgetOwner, out r)) return;
+            if (r.Left == last.Left && r.Top == last.Top && r.Right == last.Right && r.Bottom == last.Bottom) return;
+            last = r;
+            var bounds = TargetScreen().Bounds;
+            if (side != Vertical(widgetOwner) || (side ? barLeft != (r.Left < bounds.Left + bounds.Width / 2)
+                : barOnTop != (r.Top < bounds.Top + bounds.Height / 2))) { EnsureWidget(); return; }
+            PlaceWidget(widgetOwner);
+            PlaceIsland(widgetOwner);
+        };
+        timer.Start();
+    }
+    bool FromBottom { get { return Docked && !side && !barOnTop; } }
 
     static bool Vertical(IntPtr taskbar)
     {
@@ -275,38 +348,65 @@ partial class Islet
         if (source == null) return;
         var toUnits = source.CompositionTarget.TransformFromDevice;
         var toPixels = source.CompositionTarget.TransformToDevice;
-        if (prefs.Monitor == "mouse" && expanded) return; // never jump away while in use
         var screen = TargetScreen();
         var all = screen.Bounds;
         double left = all.Left * toUnits.M11 + (all.Width * toUnits.M11 - Width) / 2 + prefs.PillShift, top = all.Top * toUnits.M22;
         var edge = screen.WorkingArea;
-        left = Math.Max(edge.Left * toUnits.M11 - 30, Math.Min(edge.Right * toUnits.M11 - Width + 30, left)); // the window has 30 units of empty margin each side
-        Edges bar;
+        left = Math.Max(edge.Left * toUnits.M11 - 30 * Zoom, Math.Min(edge.Right * toUnits.M11 - Width + 30 * Zoom, left));
+        Edges bar = new Edges();
         bool docked = Docked && GetWindowRect(taskbar, out bar);
+        var vertical = VerticalAlignment.Top;
+        var horizontal = HorizontalAlignment.Center;
+        var margin = new Thickness(0, prefs.TopGap, 0, 0);
+        bool retracted = false;
         if (docked)
         {
-            var area = screen.WorkingArea;
-            left = Math.Max(area.Left * toUnits.M11, Math.Min(area.Right * toUnits.M11 - Width, widget.Left + widget.Width / 2 - Width / 2));
-            GetWindowRect(taskbar, out bar);
-            top = barOnTop ? bar.Bottom * toUnits.M22 : bar.Top * toUnits.M22 - Height;
+            var visible = System.Drawing.Rectangle.Intersect(all, System.Drawing.Rectangle.FromLTRB(bar.Left, bar.Top, bar.Right, bar.Bottom));
+            retracted = (side ? visible.Width : visible.Height) <= 3;
+            // Keep an open panel reachable when Explorer retracts as the pointer enters it.
+            if (side)
+            {
+                left = barLeft ? bar.Right * toUnits.M11 : bar.Left * toUnits.M11 - Width;
+                top = CentreOn(widget.Top + widget.Height / 2, Height, all.Top * toUnits.M22, all.Bottom * toUnits.M22);
+                horizontal = barLeft ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+                vertical = VerticalAlignment.Center;
+                margin = new Thickness(8, 0, 8, 0);
+            }
+            else
+            {
+                left = CentreOn(widget.Left + widget.Width / 2, Width, all.Left * toUnits.M11, all.Right * toUnits.M11);
+                top = barOnTop ? bar.Bottom * toUnits.M22 : bar.Top * toUnits.M22 - Height;
+                vertical = FromBottom ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+                margin = new Thickness(0, 8, 0, 8);
+            }
+            widgetBody.Visibility = retracted ? Visibility.Hidden : Visibility.Visible;
         }
-        bool fromBottom = docked && !barOnTop;
-        var margin = fromBottom ? new Thickness(0, 0, 0, 8) : new Thickness(0, docked ? 8 : prefs.TopGap, 0, 0);
+        barHidden = retracted;
         bool moved = Math.Abs(Left - left) > 0.5 || Math.Abs(Top - top) > 0.5 || shell.Margin != margin
-            || shell.VerticalAlignment != (fromBottom ? VerticalAlignment.Bottom : VerticalAlignment.Top);
+            || shell.VerticalAlignment != vertical || shell.HorizontalAlignment != horizontal;
         if (!moved) return;
         Left = left; Top = top;
-        shell.VerticalAlignment = fromBottom ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+        shell.HorizontalAlignment = horizontal;
+        shell.VerticalAlignment = vertical;
         shell.Margin = margin;
-        glass.TopPill = !fromBottom;
+        glass.TopPill = !docked;
         glass.Move((int)(left * toPixels.M11), (int)(top * toPixels.M22));
         Paint();
+    }
+
+    bool barHidden;
+    static double CentreOn(double centre, double size, double start, double end)
+    {
+        if (size >= end - start) return (start + end - size) / 2;
+        return Math.Max(start, Math.Min(end - size, centre - size / 2));
     }
 
     bool OverWidget(int x, int y)
     {
         Edges r;
-        return Docked && GetWindowRect(new WindowInteropHelper(widget).Handle, out r) && x >= r.Left && x <= r.Right && (barOnTop ? y >= r.Top && y <= r.Bottom + 12 : y >= r.Top - 12 && y <= r.Bottom);
+        if (SideDock) return !barHidden && GetWindowRect(new WindowInteropHelper(widget).Handle, out r)
+            && y >= r.Top && y <= r.Bottom && x >= r.Left - 16 && x <= r.Right + 16;
+        return Docked && !barHidden && GetWindowRect(new WindowInteropHelper(widget).Handle, out r) && x >= r.Left && x <= r.Right && (barOnTop ? y >= r.Top && y <= r.Bottom + 12 : y >= r.Top - 12 && y <= r.Bottom);
     }
 
     void UpdateWidget()
@@ -316,11 +416,12 @@ partial class Islet
         string first = timerEnd != null ? glance.Text : idle ? "Islet" : title.Text;
         string second = idle ? "Nothing is playing" : pillLine.Length > 0 ? pillLine : artist.Text;
         if (widgetFlash != null && DateTime.Now < widgetFlashEnd) { first = widgetFlash[0]; second = widgetFlash[1]; }
-        string key = prefs.WidgetLines + "|" + first + "|" + second;
+        bool one = compactStrip || prefs.WidgetLines == "one";
+        string key = one + "|" + widgetLight + "|" + first + "|" + second;
         if (key != widgetShown)
         {
             widgetShown = key;
-            if (prefs.WidgetLines == "one")
+            if (one)
             {
                 widgetTitle.Inlines.Clear();
                 widgetTitle.Inlines.Add(new System.Windows.Documents.Run(first));

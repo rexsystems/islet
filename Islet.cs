@@ -41,9 +41,12 @@ partial class Islet : Window
     readonly TextBlock title = Text("Nothing is playing", 17, Ink), artist = Text("Start music or a video in any app.", 12.5, Dim);
     readonly TextBlock elapsed = Text("0:00", 11, Dim), length = Text("0:00", 11, Dim);
     readonly TextBlock timerText = Text("00:00", 34, Dim), timerNote = Text("Pick a length", 12, Dim), battery = Text("", 12, Dim);
-    readonly Grid body = new Grid(), track = new Grid();
+    readonly ScrollViewer body = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+    readonly Grid track = new Grid();
     readonly Border fill = new Border();
-    readonly Glass glass = new Glass((int)Wide + 60, 680);
+    readonly Image glassLayer = new Image { Stretch = Stretch.Fill };
+    double Zoom { get { return prefs.Scale / 100.0; } }
+    Glass glass = new Glass((int)Wide + 60, 680);
     readonly ScaleTransform bodyScale = new ScaleTransform(1, 1);
     double wide = Small, tall = Bar, wideSpeed, tallSpeed, wideGoal = Small, tallGoal = Bar, openTall = 360;
     bool moving;
@@ -55,7 +58,7 @@ partial class Islet : Window
     Grid hudLane;
     int banner, pulses, beats;
     string announced;
-    float lastLevel = -1; bool lastMuted; double loudest = 0.02;
+    float lastLevel = -1; bool lastMuted;
     readonly Audio audio = new Audio();
     readonly Spectrum spectrum = new Spectrum();
     readonly Grid top = new Grid();
@@ -88,12 +91,14 @@ partial class Islet : Window
     [STAThread]
     static void Main(string[] args)
     {
+        if (Updater.Finish(args)) return;
         bool first;
         using (new System.Threading.Mutex(true, "Islet.SingleInstance", out first))
         {
             if (!first) return;
             // Keeps the garbage collector from pausing in the middle of an animation.
             System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency;
+            Vault.Save("azalea", null);
             var w = new Islet();
             if (args.Length > 0 && args[0] == "--open") w.Loaded += delegate { w.OpenFor(3); };
             new Application().Run(w);
@@ -104,7 +109,6 @@ partial class Islet : Window
     {
         Title = "Islet";
         LoadPrefs();
-        Vault.Save("azalea", null); // the Azalea link is no longer used, so forget it
         Foreground = Ink;
         glass.Off = !prefs.Glass; glass.Clear = prefs.Clear;
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent;
@@ -128,9 +132,7 @@ partial class Islet : Window
         miniCover.Background = Raised; miniCover.Margin = new Thickness(0, 0, 10, 0);
         row.Children.Add(miniCover);
         bars.Orientation = Orientation.Horizontal; bars.Height = 14; bars.Margin = new Thickness(10, 0, 0, 0);
-        for (int i = 0; i < 4; i++)
-            bars.Children.Add(new Rectangle { Width = 3, Height = 3, RadiusX = 1.5, RadiusY = 1.5, Fill = accent,
-                Margin = new Thickness(1, 0, 1, 0), VerticalAlignment = VerticalAlignment.Center });
+        MakeBars(bars, false);
         DockPanel.SetDock(bars, Dock.Right); DockPanel.SetDock(clock, Dock.Right);
         row.Children.Add(bars); row.Children.Add(clock);
         glance.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -153,9 +155,8 @@ partial class Islet : Window
         var layers = new Grid();
         layers.Children.Add(all); layers.Children.Add(song); layers.Children.Add(hud);
         shell.Child = layers;
-        root = new Grid();
-        root.Children.Add(new Image { Source = glass.Surface, Stretch = Stretch.None,
-            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top });
+        root = new Grid { Width = Wide + 60, Height = 680, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+        root.Children.Add(glassLayer);
         root.Children.Add(shell);
         Content = root;
         WatchPointer();
@@ -167,7 +168,7 @@ partial class Islet : Window
         watch.Tick += delegate
         {
             var now = DateTime.Now;
-            if (PointerOver()) { lastOver = now; holdUntil = now; }
+            if (dialogOpen || body.IsMouseCaptureWithin || PointerOver()) { lastOver = now; holdUntil = now; }
             else if (now > holdUntil && now - lastOver > TimeSpan.FromMilliseconds(prefs.CloseDelay)) Expand(false);
         };
         KeyDown += (s, e) =>
@@ -180,7 +181,7 @@ partial class Islet : Window
         var tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         tick.Tick += delegate { Refresh(); };
         tick.Start();
-        Loaded += delegate { StartGlass(); Paint(); ReadClipboard(); Refresh(); EnsureWidget(); };
+        Loaded += delegate { StartGlass(); TrackBarPosition(); StartUpdates(); Paint(); ReadClipboard(); Refresh(); EnsureWidget(); };
         bannerTimer.Tick += delegate { HideBanner(); };
         pulse.Tick += delegate { Pulse(); };
         pulse.Start();
@@ -224,9 +225,10 @@ partial class Islet : Window
         body.Visibility = Visibility.Collapsed; body.Opacity = 0;
         var stack = mainPage;
         stack.Margin = new Thickness(16, 8, 16, 12);
-        body.Children.Add(stack);
+        var pages = new Grid(); body.Content = pages;
+        pages.Children.Add(stack);
         BuildSettings();
-        body.Children.Add(settingsPage);
+        pages.Children.Add(settingsPage);
 
         var hero = new DockPanel();
         cover.Width = cover.Height = 120; cover.CornerRadius = new CornerRadius(18);
@@ -384,6 +386,9 @@ partial class Islet : Window
 
     double OpenHeight()
     {
+        var work = TargetScreen().WorkingArea;
+        double dpi = PresentationSource.FromVisual(this).CompositionTarget.TransformToDevice.M22;
+        body.MaxHeight = Math.Max(110.0, Math.Min(680, work.Height / (dpi * Zoom)) - Bar - (Docked ? 16 : prefs.TopGap + 8));
         body.UpdateLayout();
         body.Measure(new Size(Wide, double.PositiveInfinity));
         return Bar + body.DesiredSize.Height;
@@ -404,7 +409,7 @@ partial class Islet : Window
     // The clock gives way to the equalizer while music plays and the island is closed.
     void UpdateClock()
     {
-        clock.Visibility = prefs.ShowClock && !(playing && !expanded) ? Visibility.Visible : Visibility.Collapsed;
+        clock.Visibility = prefs.ShowClock && !(bars.Visibility == Visibility.Visible && !expanded) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     void MoveTo(double w, double h)
@@ -412,7 +417,7 @@ partial class Islet : Window
         wideGoal = w; tallGoal = h;
         if (moving) return;
         moving = true; lastStep = TimeSpan.Zero;
-        body.CacheMode = new BitmapCache();
+        body.CacheMode = new BitmapCache { RenderAtScale = Zoom };
         CompositionTarget.Rendering += Step;
     }
 
@@ -459,18 +464,27 @@ partial class Islet : Window
         {
             // No pill of its own here: it fades into the taskbar strip as it closes.
             bool idle = !expanded && banner == None && !moving;
-            root.Visibility = idle ? Visibility.Hidden : Visibility.Visible;
+            root.Visibility = idle || (barHidden && !expanded) ? Visibility.Hidden : Visibility.Visible;
             root.Opacity = banner != None ? 1 : Math.Max(0, Math.Min(1, (h - Bar) / 90));
         }
         else { root.Visibility = Visibility.Visible; root.Opacity = 1; }
-        glass.Draw((Wide + 60 - w) / 2, FromBottom ? Height - 8 - h : Docked ? 8 : prefs.TopGap, w, h, corner);
+        double x = SideDock ? (barLeft ? 8 : 592 - w) : (600 - w) / 2;
+        double y = SideDock ? (680 - h) / 2 : FromBottom ? 672 - h : Docked ? 8 : prefs.TopGap;
+        glass.Draw(x, y, w, h, corner);
     }
 
     void StartGlass()
     {
-        var origin = PointToScreen(new Point(0, 0));
-        var scale = PresentationSource.FromVisual(this).CompositionTarget.TransformToDevice;
-        glass.Watch(new System.Drawing.Rectangle((int)origin.X, (int)origin.Y, (int)(Width * scale.M11), (int)(Height * scale.M22)),
+        var dpi = PresentationSource.FromVisual(this).CompositionTarget.TransformToDevice.M11;
+        double factor = Zoom * dpi;
+        Width = 600 * Zoom; Height = 680 * Zoom;
+        root.LayoutTransform = new ScaleTransform(Zoom, Zoom);
+        glass.Stopped = true;
+        int w = (int)Math.Round(600 * factor), h = (int)Math.Round(680 * factor);
+        glass = new Glass(w, h, factor) { Open = expanded || banner != None, Off = !prefs.Glass,
+            Clear = prefs.Clear, Tint = accent.Color, Tinted = glass.Tinted, Captured = glass.Captured };
+        glassLayer.Source = glass.Surface;
+        glass.Watch(new System.Drawing.Rectangle((int)Math.Round(Left * dpi), (int)Math.Round(Top * dpi), w, h),
             Dispatcher, () => { if (!moving) Paint(); });
     }
 
@@ -523,7 +537,7 @@ partial class Islet : Window
         UpdateTray();
         HideForFullscreen();
         ReadStats();
-        bars.Visibility = playing ? Visibility.Visible : Visibility.Collapsed;
+        UpdateWaveVisibility();
         UpdateClock();
     }
 
@@ -600,23 +614,7 @@ partial class Islet : Window
     {
         FollowLyrics();
         if (expanded && pulses % 40 == 1) PollTarn();
-        double peak = playing ? audio.Peak() : 0;
-        // Scaled against the loudest recent moment, so quiet players still move the bars.
-        loudest = Math.Max(0.02, Math.Max(peak, loudest * 0.985));
-        double strength = Math.Sqrt(peak / loudest);
-        double time = Environment.TickCount / 1000.0;
-        // With the real equalizer each bar is a frequency band, bass to treble; otherwise all follow the level.
-        spectrum.Want = playing && prefs.Spectrum;
-        var bands = spectrum.Want ? spectrum.Bands() : null;
-        for (int i = 0; i < bars.Children.Count; i++)
-        {
-            var bar = (Rectangle)bars.Children[i];
-            double target = bands != null
-                ? 3 + 11 * Math.Pow(bands[i], 1.6)
-                : 3 + 11 * strength * (0.55 + 0.45 * Math.Abs(Math.Sin(time * (5 + i * 2.3) + i)));
-            bar.Height = target > bar.Height ? target : bar.Height * 0.75 + target * 0.25;
-        }
-
+        UpdateWave();
         // Repaint while the cover colour is still fading into the glass.
         if (glass.Tint != accent.Color) { glass.Tint = accent.Color; if (!moving) Paint(); }
 
@@ -650,6 +648,7 @@ partial class Islet : Window
             if (media == null) media = await Wait(GlobalSystemMediaTransportControlsSessionManager.RequestAsync());
             var session = media.GetCurrentSession();
             current = session;
+            playerId = session == null ? "" : session.SourceAppUserModelId;
             if (session == null) { Idle("Start music or a video in any app."); return; }
             var info = await Wait(session.TryGetMediaPropertiesAsync());
             var before = title.Text;
@@ -716,6 +715,7 @@ partial class Islet : Window
     void ClearCover()
     {
         coverSum = 0;
+        wallpaperCover = null;
         cover.Background = Raised; miniCover.Background = Raised; bannerCover.Background = Raised;
         coverColor = null;
         ApplyAccent();
@@ -774,6 +774,7 @@ partial class Islet : Window
         image.StreamSource = new System.IO.MemoryStream(bytes);
         image.EndInit();
 
+        wallpaperCover = bytes;
         var brush = new ImageBrush(image) { Stretch = Stretch.UniformToFill };
         cover.Background = brush; miniCover.Background = brush; bannerCover.Background = brush; cover.Child = null;
         coverColor = Pick(image);

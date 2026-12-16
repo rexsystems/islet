@@ -35,7 +35,13 @@ jobs:
 
       - name: Build
         shell: pwsh
-        run: ./build.ps1
+        env:
+          ISLET_VERSION: ${{ steps.ver.outputs.version }}
+        run: ./build.ps1 -Version $env:ISLET_VERSION
+
+      - name: Windows smoke tests
+        shell: pwsh
+        run: ./build.ps1 -Test
 
       - name: Check that the build is AnyCPU
         shell: powershell

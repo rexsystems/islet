@@ -15,7 +15,7 @@ partial class Islet
     class Prefs
     {
         public bool Glass = true, Clear = false, CoverColor = true, SongPopup = true, VolumePopup = true,
-            Clipboard = true, Lyrics = true, LyricsInPill = true, Screenshots = true, InTaskbar = false, Spectrum = true, HideFullscreen = true, Stats = true, Shelf = true, KeyPopup = true;
+            Clipboard = true, Lyrics = true, LyricsInPill = true, Screenshots = true, InTaskbar = false, HideFullscreen = true, Stats = true, Shelf = true, KeyPopup = true;
         public string Monitor = ""; // empty for the main screen, "mouse", or a device name
         public string OpenBy = "hover"; // "hover" or "click"
         public int HoverDelay = 90, CloseDelay = 400; // milliseconds
@@ -29,11 +29,22 @@ partial class Islet
         public int HotkeyMods = 3, HotkeyKey = 0x49; // Windows modifier bits (Alt 1, Ctrl 2, Shift 4, Win 8) and virtual key: Ctrl+Alt+I
         public bool HideIdle = false, ShowClock = true, LyricContext = true, LyricSweep = true;
         public string Motion = "smooth"; // "calm", "smooth" or "bouncy"
-        public int LyricSize = 18;
+        public bool WaveEnabled = true, WavePill = true, WaveSmooth = true, WaveRound = true, WaveIdle = false, WaveAccent = true;
+        public string WaveSource = "player", WaveOutput = "", WaveApp = "";
+        public int WaveGain = 140, WaveGate = 1, WaveHeight = 16, WaveCount = 8, WaveDecay = 35;
+        public int LyricSize = 18, Scale = 100, SlideMinutes = 10;
+        public bool AutoUpdate = false, Nightly = false;
 
         // A hand-edited file can hold any number; keep each inside what the sliders allow.
         public void Clamp()
         {
+            WaveGain = Math.Max(10, Math.Min(500, WaveGain));
+            WaveGate = Math.Max(0, Math.Min(30, WaveGate));
+            WaveHeight = Math.Max(6, Math.Min(28, WaveHeight));
+            WaveCount = Math.Max(4, Math.Min(16, WaveCount));
+            WaveDecay = Math.Max(5, Math.Min(100, WaveDecay));
+            Scale = Math.Max(50, Math.Min(150, Scale));
+            SlideMinutes = Math.Max(1, Math.Min(60, SlideMinutes));
             HoverDelay = Math.Max(0, Math.Min(800, HoverDelay));
             CloseDelay = Math.Max(100, Math.Min(3000, CloseDelay));
             TopGap = Math.Max(0, Math.Min(80, TopGap));
@@ -73,7 +84,7 @@ partial class Islet
             if (!File.Exists(PrefsFile)) return;
             foreach (var line in File.ReadAllLines(PrefsFile))
             {
-                var parts = line.Split('=');
+                var parts = line.Split(new[] { '=' }, 2);
                 var field = typeof(Prefs).GetField(parts[0]);
                 bool value;
                 int number;
@@ -169,17 +180,19 @@ partial class Islet
 
     void BuildSettings()
     {
+        if (screenRow.Parent != null) ((Panel)screenRow.Parent).Children.Remove(screenRow);
+        settingsPage.Children.Clear();
         settingsPage.Margin = new Thickness(16, 4, 16, 14);
         settingsPage.Visibility = Visibility.Collapsed;
 
         var header = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-        header.Children.Add(IconButton("back", "Back", 32, 16, () => GoTo(mainPage)));
+        header.Children.Add(IconButton("back", "Back", 32, 16, () => { if (settingsWindow != null) settingsWindow.Close(); else GoTo(mainPage); }));
         var heading = Text("Settings", 17, Ink);
         heading.FontWeight = FontWeights.SemiBold; heading.Margin = new Thickness(8, 0, 0, 0);
         header.Children.Add(heading);
         settingsPage.Children.Add(header);
 
-        var names = new[] { "Look", "Place", "Strip", "Open", "More", "Windows" };
+        var names = new[] { "Look", "Place", "Strip", "Open", "More", "Windows", "Devices", "Profiles" };
         var pages = new StackPanel[names.Length];
         var tabs = new Button[names.Length];
         var tabRow = new UniformGrid { Columns = names.Length, Margin = new Thickness(0, 0, 0, 8) };
@@ -199,7 +212,12 @@ partial class Islet
         {
             int index = i;
             pages[i] = new StackPanel();
-            tabs[i] = Btn(names[i], () => { settingsTab = index; markTabs(); FadeIn(pages[index]); Refit(); });
+            tabs[i] = Btn(names[i], () => { settingsTab = index;
+                if (index == 6) BuildDevices(pages[index]);
+                if (settingsScroll != null) settingsScroll.ScrollToTop(); else body.ScrollToTop();
+                markTabs(); FadeIn(pages[index]); Refit(); });
+            tabs[i].Padding = new Thickness(1);
+            tabs[i].FontSize = 11.5;
             tabs[i].Margin = new Thickness(2, 0, 2, 0);
             tabRow.Children.Add(tabs[i]);
             settingsPage.Children.Add(pages[i]);
@@ -212,7 +230,7 @@ partial class Islet
         Toggle(lookSwitches, "Clear glass", "Less frost", () => prefs.Clear, v => { prefs.Clear = v; ApplyPrefs(); });
         Toggle(lookSwitches, "Colour from album art", "Tint from the cover", () => prefs.CoverColor, v => { prefs.CoverColor = v; ApplyPrefs(); });
         Toggle(lookSwitches, "Show in screenshots", "Photos and screen share", () => prefs.Screenshots, v => { prefs.Screenshots = v; ApplyPrefs(); });
-        Toggle(lookSwitches, "Equalizer by frequency", "Bars go from bass to treble", () => prefs.Spectrum, v => { prefs.Spectrum = v; ApplyPrefs(); });
+        Toggle(lookSwitches, "Waveform", "Configure from the tray", () => prefs.WaveEnabled, v => { prefs.WaveEnabled = v; ApplyPrefs(); });
         Toggle(lookSwitches, "New song pop-up", "When the track changes", () => prefs.SongPopup, v => { prefs.SongPopup = v; ApplyPrefs(); });
         Toggle(lookSwitches, "Volume pop-up", "When the level changes", () => prefs.VolumePopup, v => { prefs.VolumePopup = v; ApplyPrefs(); });
         Toggle(lookSwitches, "Lock key pop-up", "Caps Lock and Num Lock", () => prefs.KeyPopup, v => { prefs.KeyPopup = v; ApplyPrefs(); });
@@ -227,6 +245,7 @@ partial class Islet
         BuildPicker(place, "Top of screen", "In the taskbar", () => !prefs.InTaskbar, v => prefs.InTaskbar = !v);
         place.Children.Add(screenRow);
         BuildScreens();
+        Slider(place, "Island scale", 50, 150, 5, () => prefs.Scale, v => prefs.Scale = v, v => v + "%", ScheduleScale);
         Section(place, "Top of screen", null);
         Slider(place, "Distance from the top", 0, 80, 2, () => prefs.TopGap, v => prefs.TopGap = v, v => v + " px", ApplyLayout);
         Slider(place, "Shift sideways", -600, 600, 10, () => prefs.PillShift, v => prefs.PillShift = v, v => v == 0 ? "Centred" : v + " px", ApplyLayout);
@@ -277,12 +296,53 @@ partial class Islet
         more.Children.Add(moreSwitches);
         Slider(more, "Lyric size", 14, 26, 1, () => prefs.LyricSize, v => prefs.LyricSize = v, v => v + " pt", LayoutLyrics);
         Connection(more, "Tarn", "Like, shuffle, repeat and up next");
+        BuildUpdates(more);
         BuildTweaks(pages[5]);
+        devicesPage = pages[6];
+        BuildProfiles(pages[7]);
 
         markTabs();
         settingsNote.Margin = new Thickness(8, 4, 8, 0);
         settingsNote.TextWrapping = TextWrapping.Wrap;
-        settingsPage.Children.Add(settingsNote);
+        settingsPage.Children.Insert(2, settingsNote);
+    }
+
+    bool shortcutBound;
+    StackPanel devicesPage;
+    readonly System.Windows.Threading.DispatcherTimer scaleDelay = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+    void ScheduleScale()
+    {
+        scaleDelay.Stop();
+        scaleDelay.Tick -= ResizeIsland;
+        scaleDelay.Tick += ResizeIsland;
+        scaleDelay.Start();
+    }
+
+    void ResizeIsland(object sender, EventArgs e)
+    {
+        if (Mouse.Captured != null) return;
+        scaleDelay.Stop();
+        StartGlass();
+        ApplyLayout();
+        Refit();
+        holdUntil = DateTime.Now.AddSeconds(4);
+    }
+
+    void Notice(string message)
+    {
+        settingsNote.Text = message;
+        Refit();
+    }
+
+    void Actions(Panel into, string a, Action first, string b, Action second, string c, Action third)
+    {
+        var row = new UniformGrid { Columns = 3 };
+        foreach (var button in new[] { Btn(a, first), Btn(b, second), Btn(c, third) })
+        {
+            button.Margin = new Thickness(2);
+            row.Children.Add(button);
+        }
+        into.Children.Add(row);
     }
 
     int settingsTab;
@@ -308,6 +368,8 @@ partial class Islet
         row.Children.Add(reset); row.Children.Add(shortcutButton);
         into.Children.Add(row);
         ShowShortcut();
+        if (shortcutBound) return;
+        shortcutBound = true;
         PreviewKeyDown += CaptureShortcut;
         Deactivated += delegate { if (capturing) { capturing = false; ShowShortcut(); } };
     }
@@ -586,15 +648,19 @@ partial class Islet
 
     void ShowPage(Panel page)
     {
+        body.ScrollToTop();
         foreach (var other in new Panel[] { mainPage, settingsPage })
-            other.Visibility = other == page ? Visibility.Visible : Visibility.Collapsed;
+            if (other != settingsPage || settingsWindow == null) other.Visibility = other == page ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // Slides the other page in while the island springs to its height.
     void GoTo(Panel page)
     {
+        if (page == settingsPage && settingsWindow != null) { OpenSettingsWindow(); return; }
         if (!expanded) return; // a closed island has no page to measure or slide
-        if (page == settingsPage) BuildScreens(); // monitors may have been plugged in
+        body.ScrollToTop();
+        if (page == settingsPage) BuildSettings();
+        if (page == settingsPage && settingsTab == 6) BuildDevices(devicesPage);
         ShowPage(page);
         var slide = new TranslateTransform();
         page.RenderTransform = slide;

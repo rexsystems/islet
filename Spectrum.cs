@@ -14,6 +14,7 @@ public class Spectrum
     {
         [PreserveSig] int EnumAudioEndpoints(int flow, int mask, out IntPtr devices);
         [PreserveSig] int GetDefaultAudioEndpoint(int flow, int role, out IMMDevice device);
+        [PreserveSig] int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id, out IMMDevice device);
     }
 
     [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -58,8 +59,10 @@ public class Spectrum
     static readonly double[] Edges = { 40, 250, 1000, 4000, 14000 };
 
     public volatile bool Want;
+    public volatile string Output = "";
     readonly object gate = new object();
     readonly float[] bands = new float[4];
+    string capturedOutput;
     DateTime updated = DateTime.MinValue;
 
     public Spectrum()
@@ -74,7 +77,7 @@ public class Spectrum
     {
         lock (gate)
         {
-            if ((DateTime.Now - updated).TotalMilliseconds > 400) return null;
+            if (capturedOutput != Output || (DateTime.UtcNow - updated).TotalMilliseconds > 400) return null;
             return (float[])bands.Clone();
         }
     }
@@ -87,7 +90,8 @@ public class Spectrum
             try { Capture(); }
             catch (COMException) { }
             catch (InvalidCastException) { }
-            Thread.Sleep(2000);
+            lock (gate) { capturedOutput = null; }
+            Thread.Sleep(350);
         }
     }
 
@@ -97,7 +101,8 @@ public class Spectrum
     {
         IMMDevice device;
         var devices = (IMMDeviceEnumerator)new Enumerator();
-        if (devices.GetDefaultAudioEndpoint(0, 1, out device) != 0) return;
+        var output = Output;
+        if ((output == "" ? devices.GetDefaultAudioEndpoint(0, 1, out device) : devices.GetDevice(output, out device)) != 0) return;
         string id;
         device.GetId(out id);
 
@@ -129,13 +134,13 @@ public class Spectrum
             if (client.GetService(ref captureId, out service) != 0) return;
             var capture = (IAudioCaptureClient)service;
             if (client.Start() != 0) return;
-            try { Read(capture, channels, rate, isFloat, devices, id); }
+            try { Read(capture, channels, rate, isFloat, devices, id, output); }
             finally { client.Stop(); }
         }
         finally { Marshal.FreeCoTaskMem(format); }
     }
 
-    void Read(IAudioCaptureClient capture, int channels, int rate, bool isFloat, IMMDeviceEnumerator devices, string id)
+    void Read(IAudioCaptureClient capture, int channels, int rate, bool isFloat, IMMDeviceEnumerator devices, string id, string output)
     {
         var ring = new float[Size * 2];
         int filled = 0;
@@ -147,11 +152,11 @@ public class Spectrum
         var floats = new float[4096];
         var shorts = new short[4096];
 
-        while (Want)
+        while (Want && Output == output)
         {
             Thread.Sleep(15);
             // The default output can change, for example to headphones.
-            if ((DateTime.Now - lastCheck).TotalSeconds > 3)
+            if (output == "" && (DateTime.Now - lastCheck).TotalSeconds > 1)
             {
                 lastCheck = DateTime.Now;
                 IMMDevice now;
@@ -186,7 +191,7 @@ public class Spectrum
                     ring[filled++] = (float)mono;
                     if (filled == Size)
                     {
-                        Analyse(ring, re, im, window, rate);
+                        Analyse(ring, re, im, window, rate, output);
                         Array.Copy(ring, Hop, ring, 0, Size - Hop);
                         filled = Size - Hop;
                     }
@@ -197,7 +202,7 @@ public class Spectrum
         }
     }
 
-    void Analyse(float[] ring, double[] re, double[] im, double[] window, int rate)
+    void Analyse(float[] ring, double[] re, double[] im, double[] window, int rate, string output)
     {
         for (int i = 0; i < Size; i++) { re[i] = ring[i] * window[i]; im[i] = 0; }
         Fft(re, im);
@@ -208,12 +213,13 @@ public class Spectrum
             int hi = Math.Min(Size / 2, Math.Max(lo + 1, (int)(Edges[b + 1] / rate * Size)));
             double energy = 0;
             for (int k = lo; k < hi; k++) energy += re[k] * re[k] + im[k] * im[k];
+            if (hi <= lo) continue;
             energy /= hi - lo;
             // Power in dB, mapped from about -60..0 dB to 0..1.
             double db = 10 * Math.Log10(Math.Max(energy, 1e-12)) - 20 * Math.Log10(Size / 4.0);
             next[b] = (float)Math.Max(0, Math.Min(1, (db + 60) / 60));
         }
-        lock (gate) { Array.Copy(next, bands, 4); updated = DateTime.Now; }
+        lock (gate) { Array.Copy(next, bands, 4); updated = DateTime.UtcNow; capturedOutput = output; }
     }
 
     // In-place radix-2 FFT.

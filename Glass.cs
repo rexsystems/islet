@@ -9,7 +9,7 @@ using System.Windows.Threading;
 using D = System.Drawing;
 
 // The island's material: the desktop behind it, frosted, bent at the rim and lit from the top left,
-// with its shadow. One pixel of Surface equals one WPF unit.
+// with its shadow. Surface and capture share the same pixel grid.
 class Glass
 {
     // Background work takes two cores at most, so it never crowds out drawing.
@@ -29,8 +29,11 @@ class Glass
     volatile Frame frame;
     Int32Rect drawn;
 
-    public Glass(int width, int height)
+    readonly double scale;
+    public volatile bool Stopped;
+    public Glass(int width, int height, double scale = 1)
     {
+        this.scale = scale;
         this.width = width; this.height = height;
         pixels = new int[width * height];
         Surface = new WriteableBitmap(width, height, 96, 96, PixelFormats.Pbgra32, null);
@@ -55,22 +58,20 @@ class Glass
             Frame spare = null;
             bool have = false;
             int closedFor = 0;
-            using (var full = new D.Bitmap(screen.Width, screen.Height))
             using (var small = new D.Bitmap(width, height))
-            using (var grab = D.Graphics.FromImage(full))
-            using (var shrink = D.Graphics.FromImage(small))
-            while (!ui.HasShutdownStarted)
+            using (var grab = D.Graphics.FromImage(small))
+            while (!Stopped && !ui.HasShutdownStarted)
             {
                 bool self = Captured;
                 Thread.Sleep(self ? 300 : Open ? 40 : 200);
-                if (Off) continue;
+                if (Stopped || Off) continue;
                 // While the island is in its own captures, refresh only when closed.
                 closedFor = self && Open ? 0 : closedFor + 1;
                 if (self && closedFor < 2) continue;
                 try
                 {
-                    grab.CopyFromScreen(originX, originY, 0, 0, screen.Size);
-                    shrink.DrawImage(full, 0, 0, width, height);
+                    int x = originX, y = originY;
+                    grab.CopyFromScreen(x, y, 0, 0, screen.Size);
                     if (self && Open) continue;
                     var data = small.LockBits(new D.Rectangle(0, 0, width, height), D.Imaging.ImageLockMode.ReadOnly,
                         D.Imaging.PixelFormat.Format32bppArgb);
@@ -86,11 +87,12 @@ class Glass
                     have = true;
 
                     var next = spare ?? new Frame { Soft = new byte[bytes], Frost = new byte[bytes], Toned = new int[width * height] };
-                    Blur(raw, next.Soft, scratch, 2);
-                    Blur(next.Soft, middle, scratch, 10);
-                    Blur(middle, next.Frost, scratch, 10);
+                    Blur(raw, next.Soft, scratch, (int)Math.Round(2 * scale));
+                    Blur(next.Soft, middle, scratch, (int)Math.Round(10 * scale));
+                    Blur(middle, next.Frost, scratch, (int)Math.Round(10 * scale));
                     next.Clear = clear;
                     Tone(next);
+                    if (Stopped || x != originX || y != originY) continue;
                     frame = next;
                     spare = shown;
                     ui.BeginInvoke(DispatcherPriority.Background, changed);
@@ -111,7 +113,7 @@ class Glass
     // Mirrors the rows below the pill and its shadow over the area they occupy.
     void CoverPill(byte[] image)
     {
-        const int Half = 250, Depth = 94;
+        int Half = (int)(250 * scale), Depth = (int)(130 * scale);
         int left = (width / 2 - Half) * 4, count = Half * 2 * 4;
         for (int y = 0; y < Depth; y++)
             Buffer.BlockCopy(image, (Depth * 2 - 1 - y) * width * 4 + left, image, y * width * 4 + left, count);
@@ -178,8 +180,8 @@ class Glass
         var now = Off ? null : frame;
         bool off = Off, tinted = Tinted && !Off;
         var tint = Tint;
-        int x0 = Math.Max(0, (int)left - 34), y0 = Math.Max(0, (int)top - 26);
-        int x1 = Math.Min(width, (int)Math.Ceiling(left + w) + 34), y1 = Math.Min(height, (int)Math.Ceiling(top + h) + 42);
+        int x0 = Math.Max(0, (int)((left - 34) * scale)), y0 = Math.Max(0, (int)((top - 26) * scale));
+        int x1 = Math.Min(width, (int)Math.Ceiling((left + w + 34) * scale)), y1 = Math.Min(height, (int)Math.Ceiling((top + h + 42) * scale));
         radius = Math.Min(radius, Math.Min(w, h) / 2);
         double cx = left + w / 2, cy = top + h / 2, bezel = Math.Min(24, h / 2);
         double halfW = w / 2 - radius, halfH = h / 2 - radius;
@@ -190,7 +192,7 @@ class Glass
         {
             for (int x = x0; x < x1; x++)
             {
-                double px = x + 0.5 - cx, py = y + 0.5 - cy;
+                double px = (x + 0.5) / scale - cx, py = (y + 0.5) / scale - cy;
                 double qx = Math.Abs(px) - halfW, qy = Math.Abs(py) - halfH;
                 double outside, nx, ny;
                 if (qx > 0 && qy > 0)
@@ -201,7 +203,7 @@ class Glass
                 else if (qx > qy) { outside = qx - radius; nx = 1; ny = 0; }
                 else { outside = qy - radius; nx = 0; ny = 1; }
 
-                double alpha = 0.5 - outside;
+                double alpha = 0.5 - outside * scale;
                 if (alpha < 1)
                 {
                     // Shadow: the same shape, dropped 8 units and fading out.
@@ -228,7 +230,7 @@ class Glass
                     {
                         // The rim samples from further out, which squeezes the surroundings into it like a lens.
                         double sx = px < 0 ? -nx : nx, sn = py < 0 ? -ny : ny;
-                        double bend = t * t * 28, clear = Math.Max(t * t, now.Clear ? 0.8 : 0);
+                        double bend = t * t * 28 * scale, clear = Math.Max(t * t, now.Clear ? 0.8 : 0);
                         b = Sample(now, x + sx * bend * 0.9, y + sn * bend * 0.9, 0, clear);
                         g = Sample(now, x + sx * bend, y + sn * bend, 1, clear);
                         r = Sample(now, x + sx * bend * 1.1, y + sn * bend * 1.1, 2, clear);
@@ -238,7 +240,7 @@ class Glass
                 // The cover's colour spills into the glass from the corner where the cover sits.
                 if (tinted)
                 {
-                    double fx = x - left - 70, fy = y - top - 80;
+                    double fx = x / scale - left - 70, fy = y / scale - top - 80;
                     double wash = 0.3 * Math.Max(0, 1 - Math.Sqrt(fx * fx + fy * fy) / 420);
                     r += (tint.R * 0.62 - r) * wash; g += (tint.G * 0.62 - g) * wash; b += (tint.B * 0.62 - b) * wash;
                 }

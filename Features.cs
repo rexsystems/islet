@@ -37,6 +37,8 @@ partial class Islet
 
     Forms.Screen TargetScreen()
     {
+        if (prefs.Monitor == "mouse" && expanded)
+            return Forms.Screen.AllScreens.FirstOrDefault(s => s.DeviceName == placedOn) ?? Forms.Screen.PrimaryScreen;
         if (prefs.Monitor == "mouse") return Forms.Screen.FromPoint(Forms.Cursor.Position);
         return Forms.Screen.AllScreens.FirstOrDefault(s => s.DeviceName == prefs.Monitor) ?? Forms.Screen.PrimaryScreen;
     }
@@ -49,7 +51,7 @@ partial class Islet
         while ((bar = FindWindowEx(IntPtr.Zero, bar, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
         {
             Edges r;
-            if (GetWindowRect(bar, out r) && screen.Bounds.Contains((r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2)) return bar;
+            if (GetWindowRect(bar, out r) && screen.Bounds.IntersectsWith(System.Drawing.Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom))) return bar;
         }
         return IntPtr.Zero;
     }

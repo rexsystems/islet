@@ -6,8 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using Microsoft.Win32;
 
-// Windows settings Islet can change for the current user. Each one is a single registry value,
-// so switching it back undoes it, and none needs more than a normal user account.
+// Windows settings for the current user.
 partial class Islet
 {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -68,6 +67,8 @@ partial class Islet
 
     void BuildTweaks(Panel into)
     {
+        Toggle(into, "Auto-hide taskbar", "Reveal it at the screen edge", () => AutoHide(), v => { AutoHide(v); EnsureWidget(); });
+        BuildWallpaper(into);
         Section(into, "Colours", "Dark or light for apps and Windows together.");
         Choices(into, new[] { "Dark", "Light" }, new[] { "dark", "light" },
             () => ExplorerSetting(Personalize, "AppsUseLightTheme", 0) == 1 ? "light" : "dark",
@@ -80,9 +81,10 @@ partial class Islet
             });
 
         Section(into, "Taskbar icons", null);
-        Choices(into, new[] { "Left", "Centre" }, new[] { "left", "center" },
-            () => ExplorerSetting(Advanced, "TaskbarAl", 1) == 0 ? "left" : "center",
-            v => { SetExplorer(Advanced, "TaskbarAl", v == "left" ? 0 : 1); Announce("TraySettings"); });
+        if (Windows11)
+            Choices(into, new[] { "Left", "Centre" }, new[] { "left", "center" },
+                () => ExplorerSetting(Advanced, "TaskbarAl", 1) == 0 ? "left" : "center",
+                v => { SetExplorer(Advanced, "TaskbarAl", v == "left" ? 0 : 1); Announce("TraySettings"); });
         Choices(into, new[] { "No search", "Search icon", "Search box" }, new[] { "0", "1", "2" },
             () => ExplorerSetting("Search", "SearchboxTaskbarMode", 1).ToString(),
             v => { SetExplorer("Search", "SearchboxTaskbarMode", int.Parse(v)); Announce("TraySettings"); });
@@ -93,13 +95,16 @@ partial class Islet
         Flag(grid, "Clock seconds", "In the taskbar clock", Advanced, "ShowSecondsInSystemClock", 1, 0, 0);
         Flag(grid, "Desktop icons", "Show them on the desktop", Advanced, "HideIcons", 0, 1, 0);
         Flag(grid, "Task view button", "On the taskbar", Advanced, "ShowTaskViewButton", 1, 0, 1);
-        Flag(grid, "Widgets button", "On the taskbar", Advanced, "TaskbarDa", 1, 0, 1);
-        Flag(grid, "Snap layouts", "When over maximise", Advanced, "EnableSnapAssistFlyout", 1, 0, 1);
-        Flag(grid, "Compact folders", "Tighter rows in Explorer", Advanced, "UseCompactMode", 1, 0, 0);
+        if (Windows11)
+        {
+            Flag(grid, "Widgets button", "On the taskbar", Advanced, "TaskbarDa", 1, 0, 1);
+            Flag(grid, "Snap layouts", "When over maximise", Advanced, "EnableSnapAssistFlyout", 1, 0, 1);
+            Flag(grid, "Compact folders", "Tighter rows in Explorer", Advanced, "UseCompactMode", 1, 0, 0);
+        }
         Flag(grid, "Transparency", "Glass in Windows and apps", Personalize, "EnableTransparency", 1, 0, 1);
         Flag(grid, "Accent on taskbar", "Colour Start and taskbar", Personalize, "ColorPrevalence", 1, 0, 0);
         Flag(grid, "Full path in title", "In Explorer windows", @"Explorer\CabinetState", "FullPath", 1, 0, 0);
-        Toggle(grid, "Classic right-click", "The full menu, no Show more", ClassicMenu, SetClassicMenu);
+        if (Windows11) Toggle(grid, "Classic right-click", "The full menu, no Show more", ClassicMenu, SetClassicMenu);
         into.Children.Add(grid);
     }
 }
