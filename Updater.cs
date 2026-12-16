@@ -232,17 +232,18 @@ partial class Islet
 
     async void CheckUpdates()
     {
-        if (checking || pendingUpdate != null) return;
+        if (checking) return;
         checking = true;
         updateStatus.Text = "Checking GitHub…";
         bool nightly = prefs.Nightly;
         try
         {
-            pendingUpdate = await Task.Run(() => Updater.Stage(nightly));
+            var latest = await Task.Run(() => Updater.Stage(nightly));
+            pendingUpdate = latest;
+            installUpdate.Visibility = pendingUpdate == null ? Visibility.Collapsed : Visibility.Visible;
             updateStatus.Text = pendingUpdate == null ? "No newer release on this channel." : "Download verified. Ready to restart.";
             if (pendingUpdate != null)
             {
-                installUpdate.Visibility = Visibility.Visible;
                 if (tray != null) tray.ShowBalloonTip(5000, "Islet update ready", "Open Settings → More to install and restart.", System.Windows.Forms.ToolTipIcon.Info);
             }
         }

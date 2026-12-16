@@ -57,8 +57,16 @@ partial class Islet
         bool active = prefs.WaveEnabled && (bars.IsVisible || preview != null);
         string source = output ? prefs.WaveOutput : prefs.WaveSource == "app" ? prefs.WaveApp : PlayerProcess();
         string key = prefs.WaveSource + "|" + source;
-        if (key != lastSource || !active) Array.Clear(historyLevels, 0, historyLevels.Length);
-        lastSource = key;
+        if (key != lastSource || !active)
+        {
+            if (lastSource != null)
+            {
+                Array.Clear(historyLevels, 0, historyLevels.Length);
+                foreach (Rectangle bar in bars.Children) bar.Height = 2;
+                if (preview != null) foreach (Rectangle bar in preview.Children) bar.Height = 2;
+            }
+            lastSource = active ? key : null;
+        }
         spectrum.Output = prefs.WaveOutput;
         spectrum.Want = active && output;
         if (!active && preview == null) return;

@@ -99,17 +99,19 @@ partial class Islet
         catch (UnauthorizedAccessException) { settingsNote.Text = "Could not read your saved settings. Using the defaults."; }
     }
 
-    void SavePrefs()
+    bool SavePrefs()
     {
         try
         {
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(PrefsFile));
             var lines = Array.ConvertAll(typeof(Prefs).GetFields(), f => f.Name + "=" + f.GetValue(prefs));
             File.WriteAllLines(PrefsFile, lines);
-            settingsNote.Text = "";
+            if (settingsNote.Text.StartsWith("Could not save.")) settingsNote.Text = "";
+            return true;
         }
         catch (IOException) { settingsNote.Text = "Could not save. This change lasts until you quit."; }
         catch (UnauthorizedAccessException) { settingsNote.Text = "Could not save. This change lasts until you quit."; }
+        return false;
     }
 
     static bool StartsWithWindows()
@@ -157,7 +159,7 @@ partial class Islet
             SetWindowDisplayAffinity(new System.Windows.Interop.WindowInteropHelper(widget).Handle, prefs.Screenshots ? 0u : 0x11u);
     }
 
-    void ApplyPrefs()
+    bool ApplyPrefs()
     {
         ApplyCapture();
         EnsureWidget();
@@ -175,7 +177,7 @@ partial class Islet
         if (!prefs.Lyrics || !prefs.LyricsInPill) ShowLyric("", "", "");
         WantLyrics();
         Paint();
-        SavePrefs();
+        return SavePrefs();
     }
 
     void BuildSettings()
@@ -627,9 +629,8 @@ partial class Islet
         row.Children.Add(words);
 
         Button button = null;
-        button = Btn(row, () =>
+        Action refresh = () =>
         {
-            write(!read());
             bool on = read();
             rail.Background = on ? (Brush)accent : Raised;
             knob.Fill = on ? Surface : Brushes.White;
@@ -637,7 +638,19 @@ partial class Islet
                 { EasingFunction = new BackEase { Amplitude = 0.5 } });
             Label(button, label + (on ? ", on" : ", off"));
             button.ToolTip = null;
-        });
+        };
+        button = Btn(row, () => { write(!read()); refresh(); });
+        Window host = null;
+        EventHandler activate = delegate { refresh(); };
+        button.Loaded += delegate {
+            host = Window.GetWindow(button);
+            if (host != null) host.Activated += activate;
+            refresh();
+        };
+        button.Unloaded += delegate {
+            if (host != null) host.Activated -= activate;
+            host = null;
+        };
         button.Background = Brushes.Transparent;
         button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         button.MinHeight = 42;

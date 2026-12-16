@@ -168,6 +168,10 @@ jobs:
                 --title "Islet ${GITHUB_REF_NAME#v}" --generate-notes
             fi
           else
+            if [[ "$(gh api "repos/$REPO/commits/main" --jq .sha)" != "$GITHUB_SHA" ]]; then
+              echo "A newer commit is on main. Skipping this nightly."
+              exit 0
+            fi
             gh release delete nightly --repo "$REPO" --cleanup-tag --yes || true
             gh release create nightly dist/* --repo "$REPO" --target "$GITHUB_SHA" --prerelease \
               --title "Nightly ${GITHUB_SHA::7}" \

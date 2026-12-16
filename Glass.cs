@@ -39,12 +39,34 @@ class Glass
         Surface = new WriteableBitmap(width, height, 96, 96, PixelFormats.Pbgra32, null);
     }
 
-    // The island moved, so the last picture belongs to another part of the screen.
+    // An open, screen-visible island must not recapture itself during a resize.
+    public void KeepBackground(Glass previous)
+    {
+        var old = previous.frame;
+        if (old == null) return;
+        var next = new Frame { Soft = new byte[pixels.Length * 4], Frost = new byte[pixels.Length * 4],
+            Toned = new int[pixels.Length], Clear = old.Clear };
+        Parallel.For(0, height, Quiet, y => {
+            int row = y * previous.height / height * previous.width;
+            for (int x = 0; x < width; x++)
+            {
+                int src = row + x * previous.width / width, dst = y * width + x;
+                next.Toned[dst] = old.Toned[src];
+                for (int c = 0; c < 3; c++)
+                {
+                    next.Soft[dst * 4 + c] = old.Soft[src * 4 + c];
+                    next.Frost[dst * 4 + c] = old.Frost[src * 4 + c];
+                }
+            }
+        });
+        frame = next;
+    }
+
     public void Move(int x, int y)
     {
         if (x == originX && y == originY) return;
         originX = x; originY = y;
-        frame = null;
+        if (!Captured || !Open) frame = null;
     }
 
     public void Watch(D.Rectangle screen, Dispatcher ui, Action changed)

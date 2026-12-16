@@ -96,7 +96,9 @@ partial class Islet
     void StepWallpaper(int direction)
     {
         ChangeWallpaper(d => {
-            if ((d.GetStatus() & 1) == 0) { Notice("Choose a slideshow folder first."); return; }
+            int status = d.GetStatus();
+            if ((status & 2) == 0) { Notice("Choose a slideshow folder first."); return; }
+            if ((status & 4) != 0 || (status & 1) == 0) { Notice("Windows has paused the slideshow."); return; }
             d.AdvanceSlideshow(IntPtr.Zero, direction);
             Notice("Desktop picture changed.");
         });

@@ -87,7 +87,7 @@ partial class Islet
                 if (!SupportedField(field)) continue;
                 int n;
                 if (!values.TryGetValue(field, out value) || !int.TryParse(value, out n) || n < 0 ||
-                    n > (field == "Hidden" || field == "SearchboxTaskbarMode" ? 2 : 1)) continue;
+                    n > (field == "SearchboxTaskbarMode" && Windows11 ? 3 : field == "Hidden" || field == "SearchboxTaskbarMode" ? 2 : 1)) continue;
                 if (ExplorerSetting(key, field, int.Parse(WindowsFields[i,2])) != n) SetExplorer(key, field, n);
                 failed |= ExplorerSetting(key, field, int.Parse(WindowsFields[i,2])) != n;
             }
@@ -97,10 +97,11 @@ partial class Islet
             if (restart) { SetClassicMenu(on); failed |= ClassicMenu() != on; }
             Announce("ImmersiveColorSet");
             Announce("TraySettings");
-            ApplyPrefs();
+            bool saved = ApplyPrefs();
             BuildSettings();
             if (settingsWindow == null) ShowPage(settingsPage);
             else settingsPage.Visibility = Visibility.Visible;
+            if (!saved) { Refit(); return; }
             Notice(name + (failed ? " applied partially. Check Windows settings." : " applied.") +
                 (restart ? " Restart Explorer for the menu change." : ""));
         }

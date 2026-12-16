@@ -44,13 +44,41 @@ partial class Islet
         try { Updater.Verify(new byte[1], sums, "test.zip"); throw new Exception("Bad checksum accepted"); }
         catch (InvalidDataException) { }
         Console.WriteLine("Checksums OK");
+        var samples = new float[2048];
+        var window = new double[2048];
+        var bands = new float[4];
+        for (int i = 0; i < samples.Length; i++)
+        {
+            window[i] = 0.5 - 0.5 * Math.Cos(2 * Math.PI * i / samples.Length);
+            samples[i] = (float)Math.Sin(2 * Math.PI * 4 * i / samples.Length);
+        }
+        Spectrum.Analyse(samples, new double[2048], new double[2048], window, 48000, bands);
+        for (int i = 0; i < samples.Length; i++) samples[i] = -samples[i];
+        Spectrum.Analyse(samples, new double[2048], new double[2048], window, 48000, bands);
+        if (bands[0] < .6 || bands[3] > .01) throw new Exception("Bass detection");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var island = new Islet();
         island.BuildSettings();
         island.BuildWidgetBody();
         island.ApplyWidgetLook();
         island.BuildDevices(island.devicesPage);
+        island.prefs.WaveEnabled = true;
+        island.prefs.WaveSource = "app";
+        island.prefs.WaveApp = "__missing_audio_session__";
+        island.prefs.WaveDecay = 5;
+        island.preview = new StackPanel();
+        island.MakeBars(island.preview, true);
+        island.lastSource = "output|previous";
+        island.historyLevels[15] = 1;
+        foreach (var panel in new[] { island.bars, island.preview })
+            foreach (System.Windows.Shapes.Rectangle bar in panel.Children) bar.Height = 14;
         island.UpdateWave();
+        foreach (var panel in new[] { island.bars, island.preview })
+            foreach (System.Windows.Shapes.Rectangle bar in panel.Children)
+                if (bar.Height != 2) throw new Exception("Stale waveform");
+        if (island.spectrum.Want || Array.Exists(island.historyLevels, n => n != 0)) throw new Exception("Output mix fallback");
+        island.preview = null;
+        Console.WriteLine("Waveform isolation OK");
         island.ShowPage(island.settingsPage);
         island.body.Visibility = Visibility.Visible;
         island.body.MaxHeight = 440;

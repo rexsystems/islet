@@ -45,7 +45,12 @@ partial class Islet : Window
     readonly Grid track = new Grid();
     readonly Border fill = new Border();
     readonly Image glassLayer = new Image { Stretch = Stretch.Fill };
-    double Zoom { get { return prefs.Scale / 100.0; } }
+    double Zoom = 1;
+    double FitZoom(System.Windows.Forms.Screen screen)
+    {
+        double dpi = PresentationSource.FromVisual(this).CompositionTarget.TransformToDevice.M11;
+        return Math.Max(0.5, Math.Min(prefs.Scale / 100.0, screen.WorkingArea.Width / (556 * dpi)));
+    }
     Glass glass = new Glass((int)Wide + 60, 680);
     readonly ScaleTransform bodyScale = new ScaleTransform(1, 1);
     double wide = Small, tall = Bar, wideSpeed, tallSpeed, wideGoal = Small, tallGoal = Bar, openTall = 360;
@@ -476,13 +481,17 @@ partial class Islet : Window
     void StartGlass()
     {
         var dpi = PresentationSource.FromVisual(this).CompositionTarget.TransformToDevice.M11;
+        Zoom = FitZoom(TargetScreen());
         double factor = Zoom * dpi;
         Width = 600 * Zoom; Height = 680 * Zoom;
         root.LayoutTransform = new ScaleTransform(Zoom, Zoom);
-        glass.Stopped = true;
+        var previous = glass;
+        previous.Stopped = true;
         int w = (int)Math.Round(600 * factor), h = (int)Math.Round(680 * factor);
         glass = new Glass(w, h, factor) { Open = expanded || banner != None, Off = !prefs.Glass,
             Clear = prefs.Clear, Tint = accent.Color, Tinted = glass.Tinted, Captured = glass.Captured };
+        glass.TopPill = !Docked;
+        if (glass.Open && glass.Captured) glass.KeepBackground(previous);
         glassLayer.Source = glass.Surface;
         glass.Watch(new System.Drawing.Rectangle((int)Math.Round(Left * dpi), (int)Math.Round(Top * dpi), w, h),
             Dispatcher, () => { if (!moving) Paint(); });

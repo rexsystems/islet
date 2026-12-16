@@ -46,6 +46,11 @@ partial class Islet
     void EnsureWidget()
     {
         var screen = TargetScreen();
+        if (IsLoaded && !scaleDelay.IsEnabled && Math.Abs(FitZoom(screen) - Zoom) > 0.0001)
+        {
+            StartGlass();
+            Refit();
+        }
         placedOn = screen.DeviceName;
         var taskbar = TaskbarFor(screen);
         side = taskbar != IntPtr.Zero && Vertical(taskbar);
@@ -379,6 +384,10 @@ partial class Islet
                 vertical = FromBottom ? VerticalAlignment.Bottom : VerticalAlignment.Top;
                 margin = new Thickness(0, 8, 0, 8);
             }
+            // Auto-hide may move the strip across the boundary of an adjacent monitor.
+            var bounds = new Rect(all.Left * toUnits.M11 - widget.Left, all.Top * toUnits.M22 - widget.Top,
+                all.Width * toUnits.M11, all.Height * toUnits.M22);
+            widget.Clip = bounds.Contains(new Rect(0, 0, widget.Width, widget.Height)) ? null : new RectangleGeometry(bounds);
             widgetBody.Visibility = retracted ? Visibility.Hidden : Visibility.Visible;
         }
         barHidden = retracted;
@@ -404,9 +413,12 @@ partial class Islet
     bool OverWidget(int x, int y)
     {
         Edges r;
-        if (SideDock) return !barHidden && GetWindowRect(new WindowInteropHelper(widget).Handle, out r)
-            && y >= r.Top && y <= r.Bottom && x >= r.Left - 16 && x <= r.Right + 16;
-        return Docked && !barHidden && GetWindowRect(new WindowInteropHelper(widget).Handle, out r) && x >= r.Left && x <= r.Right && (barOnTop ? y >= r.Top && y <= r.Bottom + 12 : y >= r.Top - 12 && y <= r.Bottom);
+        if (!Docked || barHidden || !GetWindowRect(new WindowInteropHelper(widget).Handle, out r)) return false;
+        var source = PresentationSource.FromVisual(this);
+        if (source == null) return false;
+        double gap = (8 * Zoom + 6) * source.CompositionTarget.TransformToDevice.M11;
+        if (side) return y >= r.Top && y <= r.Bottom && x >= r.Left - gap && x <= r.Right + gap;
+        return x >= r.Left && x <= r.Right && (barOnTop ? y >= r.Top && y <= r.Bottom + gap : y >= r.Top - gap && y <= r.Bottom);
     }
 
     void UpdateWidget()

@@ -142,7 +142,9 @@ public class Spectrum
 
     void Read(IAudioCaptureClient capture, int channels, int rate, bool isFloat, IMMDeviceEnumerator devices, string id, string output)
     {
-        var ring = new float[Size * 2];
+        var ring = new float[channels][];
+        for (int c = 0; c < channels; c++) ring[c] = new float[Size];
+        var next = new float[4];
         int filled = 0;
         var re = new double[Size];
         var im = new double[Size];
@@ -177,22 +179,20 @@ public class Spectrum
                     if (isFloat) { if (floats.Length < count) floats = new float[count]; Marshal.Copy(data, floats, 0, count); }
                     else { if (shorts.Length < count) shorts = new short[count]; Marshal.Copy(data, shorts, 0, count); }
                 }
-                // The first two channels are enough to hear the music.
-                int used = Math.Min(channels, 2);
                 for (int f = 0; f < frames; f++)
                 {
-                    double mono = 0;
-                    if (!silent)
+                    for (int c = 0; c < channels; c++)
+                        ring[c][filled] = silent ? 0 : isFloat ? floats[f * channels + c] : shorts[f * channels + c] / 32768f;
+                    if (++filled == Size)
                     {
-                        for (int c = 0; c < used; c++)
-                            mono += isFloat ? floats[f * channels + c] : shorts[f * channels + c] / 32768.0;
-                        mono /= used;
-                    }
-                    ring[filled++] = (float)mono;
-                    if (filled == Size)
-                    {
-                        Analyse(ring, re, im, window, rate, output);
-                        Array.Copy(ring, Hop, ring, 0, Size - Hop);
+                        // Combine band levels after the FFT. Opposite-phase stereo must not cancel.
+                        Array.Clear(next, 0, next.Length);
+                        foreach (var channel in ring)
+                        {
+                            Analyse(channel, re, im, window, rate, next);
+                            Array.Copy(channel, Hop, channel, 0, Size - Hop);
+                        }
+                        lock (gate) { Array.Copy(next, bands, 4); updated = DateTime.UtcNow; capturedOutput = output; }
                         filled = Size - Hop;
                     }
                 }
@@ -202,11 +202,10 @@ public class Spectrum
         }
     }
 
-    void Analyse(float[] ring, double[] re, double[] im, double[] window, int rate, string output)
+    internal static void Analyse(float[] ring, double[] re, double[] im, double[] window, int rate, float[] next)
     {
         for (int i = 0; i < Size; i++) { re[i] = ring[i] * window[i]; im[i] = 0; }
         Fft(re, im);
-        var next = new float[4];
         for (int b = 0; b < 4; b++)
         {
             int lo = Math.Max(1, (int)(Edges[b] / rate * Size));
@@ -217,9 +216,8 @@ public class Spectrum
             energy /= hi - lo;
             // Power in dB, mapped from about -60..0 dB to 0..1.
             double db = 10 * Math.Log10(Math.Max(energy, 1e-12)) - 20 * Math.Log10(Size / 4.0);
-            next[b] = (float)Math.Max(0, Math.Min(1, (db + 60) / 60));
+            next[b] = (float)Math.Max(next[b], Math.Min(1, (db + 60) / 60));
         }
-        lock (gate) { Array.Copy(next, bands, 4); updated = DateTime.UtcNow; capturedOutput = output; }
     }
 
     // In-place radix-2 FFT.

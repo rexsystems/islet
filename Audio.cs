@@ -268,9 +268,22 @@ public class Audio
         {
             var levels = group.Value;
             if (levels.Count == 0) continue;
-            add(group.Key, (int)Math.Round(levels[0].GetMasterVolume() * 100), v => {
+            float? initial = null;
+            foreach (var level in levels)
+            {
+                try { initial = level.GetMasterVolume(); break; }
+                catch (COMException) { }
+            }
+            if (!initial.HasValue) continue;
+            add(group.Key, (int)Math.Round(initial.Value * 100), v => {
                 var context = Guid.Empty;
-                foreach (var level in levels) level.SetMasterVolume(v / 100f, ref context);
+                bool changed = false;
+                foreach (var level in levels)
+                {
+                    try { level.SetMasterVolume(v / 100f, ref context); changed = true; }
+                    catch (COMException) { }
+                }
+                if (!changed) throw new COMException("Audio sessions ended.");
             });
         }
     }
