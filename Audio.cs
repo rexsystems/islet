@@ -46,42 +46,64 @@ public class Audio
 
     IAudioEndpointVolume volume;
     IAudioMeterInformation meter;
-    DateTime opened;
+    DateTime opened, failed;
 
     // Reopened every few seconds so that switching speakers or headphones is picked up.
     bool Open()
     {
-        if (volume != null && DateTime.Now - opened < TimeSpan.FromSeconds(3)) return true;
+        var now = DateTime.Now;
+        if (volume != null && now - opened < TimeSpan.FromSeconds(3)) return true;
+        if (now - failed < TimeSpan.FromSeconds(2)) return false;
         volume = null; meter = null;
         try
         {
             IMMDevice device;
-            if (((IMMDeviceEnumerator)new Enumerator()).GetDefaultAudioEndpoint(0, 1, out device) != 0) return false;
-            var volumeId = typeof(IAudioEndpointVolume).GUID;
-            var meterId = typeof(IAudioMeterInformation).GUID;
-            object first, second;
-            if (device.Activate(ref volumeId, 23, IntPtr.Zero, out first) != 0) return false;
-            if (device.Activate(ref meterId, 23, IntPtr.Zero, out second) != 0) return false;
-            volume = (IAudioEndpointVolume)first;
-            meter = (IAudioMeterInformation)second;
-            opened = DateTime.Now;
-            return true;
+            if (((IMMDeviceEnumerator)new Enumerator()).GetDefaultAudioEndpoint(0, 1, out device) == 0)
+            {
+                var volumeId = typeof(IAudioEndpointVolume).GUID;
+                var meterId = typeof(IAudioMeterInformation).GUID;
+                object first, second;
+                if (device.Activate(ref volumeId, 23, IntPtr.Zero, out first) == 0 && device.Activate(ref meterId, 23, IntPtr.Zero, out second) == 0)
+                {
+                    volume = (IAudioEndpointVolume)first;
+                    meter = (IAudioMeterInformation)second;
+                    opened = now;
+                    return true;
+                }
+            }
         }
-        catch (COMException) { return false; }
+        // A device that is being switched or unplugged can fail the interface cast with
+        // InvalidCastException instead of a COMException. Either way, try again in a moment.
+        catch (Exception) { volume = null; meter = null; }
+        failed = now;
+        return false;
     }
 
     public bool TryVolume(out float level, out bool muted)
     {
         level = 0; muted = false;
-        int flag;
-        if (!Open() || volume.GetMasterVolumeLevelScalar(out level) != 0 || volume.GetMute(out flag) != 0) { volume = null; return false; }
-        muted = flag != 0;
-        return true;
+        try
+        {
+            int flag;
+            if (Open() && volume.GetMasterVolumeLevelScalar(out level) == 0 && volume.GetMute(out flag) == 0)
+            {
+                muted = flag != 0;
+                return true;
+            }
+        }
+        catch (Exception) { }
+        volume = null;
+        return false;
     }
 
     public float Peak()
     {
-        float peak;
-        return Open() && meter.GetPeakValue(out peak) == 0 ? peak : 0;
+        try
+        {
+            float peak;
+            if (Open() && meter.GetPeakValue(out peak) == 0) return peak;
+        }
+        catch (Exception) { volume = null; meter = null; }
+        return 0;
     }
 }
