@@ -1,4 +1,4 @@
-//! Everything Islet asks of the outside: lyrics from lrclib.net, and Tarn and Azalea on this computer.
+//! Everything Islet asks of the outside: lyrics from lrclib.net, and Tarn on this computer.
 
 use std::time::Duration;
 

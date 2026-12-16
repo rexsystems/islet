@@ -10,7 +10,7 @@
     <name>Rex Systems</name>
   </developer>
   <description>
-    <p>Now playing from any MPRIS player with synced lyrics, a timer, clipboard history, and shortcuts into Tarn and Azalea.</p>
+    <p>Now playing from any MPRIS player with synced lyrics, a timer, clipboard history, and shortcuts into Tarn.</p>
   </description>
   <launchable type="desktop-id">me.rexsystems.Islet.desktop</launchable>
   <url type="homepage">https://github.com/rexsystems/islet</url>

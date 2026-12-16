@@ -45,7 +45,7 @@ Maintainer: Rex Systems <https://github.com/rexsystems>
 Homepage: https://github.com/rexsystems/islet
 Description: A small island for the top of your screen
  Now playing from any MPRIS player, synced lyrics, a timer, clipboard
- history, and shortcuts into Tarn and Azalea.
+ history, and shortcuts into Tarn.
 CONTROL
   dpkg-deb --root-owner-group --build "$deb" "$out/islet_${version}_${darch}.deb" >/dev/null
   echo "deb: $out/islet_${version}_${darch}.deb"

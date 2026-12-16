@@ -51,7 +51,6 @@ With lyrics on, the artist, title, album and length of the current song are sent
 - The taskbar strip works with a taskbar at the bottom or the top of the screen. With the taskbar on a side, the island stays at the top. The top-of-screen taskbar has not been tried on a real machine.
 - The glass is a picture of the screen behind the island. While Islet shows in screenshots, it stays as it was when the island opened.
 - The Windows tab changes only per-user settings and has been drawn but not run against every Windows build. Some of them, such as the classic right-click menu, need Explorer to restart before they show.
-- The Windows build no longer has the Azalea page; the Linux build still does.
 - Hover and animation feel have not been tested on other machines or with display scaling above 100%.
 
 ## License

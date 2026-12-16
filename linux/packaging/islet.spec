@@ -13,7 +13,7 @@ Recommends:     xdg-desktop-portal
 
 %description
 Now playing from any MPRIS player, synced lyrics, a timer, clipboard history,
-and shortcuts into Tarn and Azalea.
+and shortcuts into Tarn.
 
 %install
 mkdir -p %{buildroot}

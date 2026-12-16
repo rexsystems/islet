@@ -1,6 +1,6 @@
 # Islet for Linux
 
-The same island as the Windows build, written in Rust on GPUI (like Tarn and Azalea): what is playing, synced lyrics, a timer, clipboard history, and shortcuts into Tarn and Azalea.
+The same island as the Windows build, written in Rust on GPUI (like Tarn): what is playing, synced lyrics, a timer, clipboard history, and shortcuts into Tarn.
 
 ## Build and run
 
@@ -52,12 +52,10 @@ Hyprland, Sway and GNOME have not been tested yet; KDE Plasma 6.8 on Fedora has.
   }
   ```
 
-## Tarn and Azalea
+## Tarn
 
-- **Tarn:** turn on the phone remote, copy its link, press Connect in Islet's settings. Adds like, shuffle, repeat and "up next". When the song plays in Tarn, the lyrics come from Tarn (YouTube Music) first.
-- **Azalea:** turn on AI tools (MCP), copy the setup command, press Connect. Islet lists your servers. A click asks Azalea to open that server through its single-instance socket, with no typing into its window. Right-click copies the `ssh` command.
-
-Connection strings are kept in `~/.config/islet`, readable only by you, and stay out of the clipboard history.
+- Turn on the phone remote, copy its link, press Connect in Islet's settings. Adds like, shuffle, repeat and "up next". When the song plays in Tarn, the lyrics come from Tarn (YouTube Music) first.
+The connection link is kept in `~/.config/islet`, readable only by you, and stay out of the clipboard history.
 
 ## Lyrics
 
@@ -65,7 +63,7 @@ Lyrics come from lrclib.net, which is asked in a few ways: an exact match, a sea
 
 ## What leaves your computer
 
-With lyrics on, the artist, title, album and length of the current song are sent to lrclib.net. Turn lyrics off in Settings to stop that. Tarn and Azalea are only contacted on `127.0.0.1`.
+With lyrics on, the artist, title, album and length of the current song are sent to lrclib.net. Turn lyrics off in Settings to stop that. Tarn is only contacted on `127.0.0.1`.
 
 "Equalizer from the sound" (off by default) reads the output's monitor to split the sound into frequency bands. That is analysed in memory and never stored, but to the desktop it is a recording stream, so KDE shows its microphone icon while it runs. With it off, the bars sway with the music instead.
 

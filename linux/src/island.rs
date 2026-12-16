@@ -1,5 +1,5 @@
 //! The island: a pill at the top of the screen that springs open on hover into now playing,
-//! lyrics, a timer, clipboard history and shortcuts into Tarn and Azalea.
+//! lyrics, a timer, clipboard history and shortcuts into Tarn.
 //!
 //! The layer-shell window is always exactly the island's size, so the compositor's blur, the
 //! input region and the rounded shape follow the spring as it moves.
@@ -25,7 +25,7 @@ use crate::bus::{self, Request, Shared};
 use crate::lyrics::{self, Candidate};
 use crate::media::{self, Track};
 use crate::prefs::{self, Prefs};
-use crate::services::{self, vault, Azalea, Server, Tarn};
+use crate::services::{self, vault, Tarn};
 use crate::theme::*;
 use crate::{clipboard, icons};
 
@@ -38,14 +38,12 @@ pub enum Msg {
     ShortcutFailed(String),
     Tarn(Option<Value>),
     Lyrics { key: String, found: Option<Vec<Candidate>> },
-    Hosts(Option<Vec<Server>>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
     Main,
     Settings,
-    Azalea,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -63,13 +61,6 @@ enum LyricState {
     Missing,
     NoPosition,
     Ready,
-}
-
-enum Hosts {
-    Idle,
-    Asking,
-    Failed,
-    List(Vec<Server>),
 }
 
 pub struct Channels {
@@ -140,9 +131,6 @@ pub struct Island {
     tarn_state: Option<Option<Value>>,
     tarn_lyrics: Option<Candidate>,
     asking_tarn: bool,
-    azalea: Option<Azalea>,
-    hosts: Hosts,
-    azalea_note: String,
 
     battery: Option<(u8, bool)>,
     channels: Channels,
@@ -165,7 +153,7 @@ impl Island {
     ) -> Self {
         let (prefs, note) = Prefs::load();
         let tarn = vault::load("tarn").and_then(|s| Tarn::from_link(&s));
-        let azalea = vault::load("azalea").and_then(|s| Azalea::from_text(&s));
+        vault::save("azalea", None); // the Azalea link is no longer used, so forget it
 
         cx.spawn(async move |this, cx| {
             let mut inbox = inbox;
@@ -239,9 +227,6 @@ impl Island {
             tarn_state: None,
             tarn_lyrics: None,
             asking_tarn: false,
-            azalea,
-            hosts: Hosts::Idle,
-            azalea_note: String::new(),
             battery: read_battery(),
             channels,
             send,
@@ -354,19 +339,6 @@ impl Island {
                 self.show_lyric(String::new(), String::new(), String::new(), cx);
                 cx.notify();
             }
-            Msg::Hosts(found) => {
-                self.hosts = match found {
-                    None => Hosts::Failed,
-                    Some(list) => Hosts::List(list),
-                };
-                self.azalea_note = match &self.hosts {
-                    Hosts::Failed => "Azalea is not answering. Check that it is open and AI tools (MCP) is on.".into(),
-                    Hosts::List(l) if l.is_empty() => "No servers saved in Azalea yet.".into(),
-                    Hosts::List(l) if l.len() > 10 => format!("Showing 10 of {}. Click one to connect.", l.len()),
-                    _ => "Click a server to connect in Azalea. Right-click copies the ssh command.".into(),
-                };
-                cx.notify();
-            }
         }
     }
 
@@ -415,13 +387,8 @@ impl Island {
             self.page = Page::Main;
             // Debug builds only: open on another page, for screenshots.
             #[cfg(debug_assertions)]
-            match std::env::var("ISLET_PAGE").as_deref() {
-                Ok("settings") => self.page = Page::Settings,
-                Ok("azalea") => {
-                    self.page = Page::Azalea;
-                    self.load_hosts();
-                }
-                _ => {}
+            if std::env::var("ISLET_PAGE").as_deref() == Ok("settings") {
+                self.page = Page::Settings;
             }
             self.poll_tarn();
         }
@@ -754,7 +721,7 @@ impl Island {
         }
     }
 
-    // ----- Tarn and Azalea -----
+    // ----- Tarn -----
 
     fn poll_tarn(&mut self) {
         let Some(tarn) = self.tarn.clone() else {
@@ -781,75 +748,25 @@ impl Island {
         });
     }
 
-    fn load_hosts(&mut self) {
-        let Some(azalea) = self.azalea.clone() else {
-            self.hosts = Hosts::Idle;
-            self.azalea_note = "Not connected. In Azalea turn on AI tools (MCP), copy the setup command, then press Connect in Islet's settings.".into();
-            return;
-        };
-        self.hosts = Hosts::Asking;
-        self.azalea_note = "Asking Azalea for your servers".into();
-        let send = self.send.clone();
-        std::thread::spawn(move || {
-            let _ = send.unbounded_send(Msg::Hosts(azalea.hosts()));
-        });
-    }
-
-    fn connect_host(&mut self, host: &Server) {
-        let line = format!("connect {}", host.id);
-        let id_ok = !host.id.is_empty() && host.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-        if id_ok && services::tell_azalea(&line) {
-            self.azalea_note = format!("Opening {} in Azalea.", host.name);
-        } else if launch(&["azalea"]) {
-            self.azalea_note = "Starting Azalea. Click the server again once it is open.".into();
-        } else {
-            self.azalea_note = "Azalea is not running, and it was not found to start it.".into();
-        }
-    }
-
-    fn copy_ssh(&mut self, host: &Server) {
-        match services::ssh_command(host) {
-            Some(cmd) => {
-                let _ = self.channels.copy.send(cmd);
-                self.azalea_note = "Copied. Paste it into a terminal.".into();
-            }
-            None => self.azalea_note = "This server has unusual characters in its name or user, so no command was copied.".into(),
-        }
-    }
-
-    /// Reads the connection text the user copied from Tarn or Azalea.
-    fn connect(&mut self, is_tarn: bool) -> String {
+    /// Reads the connection text the user copied from Tarn.
+    fn connect(&mut self) -> String {
         let text = self.history.first().cloned().unwrap_or_default();
-        if is_tarn {
-            let Some(link) = Tarn::from_link(&text) else {
-                return "In Tarn turn on the phone remote, copy its link, then press Connect.".into();
-            };
-            if !vault::save("tarn", Some(&link.saved)) {
-                return "Could not save the Tarn link.".into();
-            }
-            self.tarn = Some(link);
-            self.poll_tarn();
-        } else {
-            let Some(link) = Azalea::from_text(&text) else {
-                return "In Azalea open Settings, AI tools (MCP), copy the setup command, then press Connect.".into();
-            };
-            if !vault::save("azalea", Some(&link.saved)) {
-                return "Could not save the Azalea connection.".into();
-            }
-            self.azalea = Some(link);
+        let Some(link) = Tarn::from_link(&text) else {
+            return "In Tarn turn on the phone remote, copy its link, then press Connect.".into();
+        };
+        if !vault::save("tarn", Some(&link.saved)) {
+            return "Could not save the Tarn link.".into();
         }
+        self.tarn = Some(link);
+        self.poll_tarn();
         self.history.retain(|t| t != &text);
         String::new()
     }
 
-    fn disconnect(&mut self, is_tarn: bool) {
-        vault::save(if is_tarn { "tarn" } else { "azalea" }, None);
-        if is_tarn {
-            self.tarn = None;
-            self.tarn_state = None;
-        } else {
-            self.azalea = None;
-        }
+    fn disconnect(&mut self) {
+        vault::save("tarn", None);
+        self.tarn = None;
+        self.tarn_state = None;
     }
 
     fn apply_prefs(&mut self, cx: &mut Context<Self>) {
@@ -879,9 +796,6 @@ impl Island {
         }
         self.page = page;
         self.page_turn += 1;
-        if page == Page::Azalea {
-            self.load_hosts();
-        }
         cx.notify();
     }
 }
@@ -1122,7 +1036,6 @@ impl Render for Island {
                         .child(match self.page {
                             Page::Main => self.main_page(cx).into_any_element(),
                             Page::Settings => self.settings_page(cx).into_any_element(),
-                            Page::Azalea => self.azalea_page(cx).into_any_element(),
                         }),
                 );
             root = root.child(body);
@@ -1574,9 +1487,6 @@ impl Island {
                 launch(&["tarn", "tarn-gpui"]);
             }));
         }
-        if self.azalea.is_some() || find_program("azalea").is_some() {
-            right = right.child(round_button("servers", "server", 32.0, 18.0, cx, |this, _, cx| this.go_to(Page::Azalea, cx)));
-        }
         right = right
             .child(round_button("gear", "gear", 32.0, 19.0, cx, |this, _, cx| this.go_to(Page::Settings, cx)))
             .child(round_button("quit", "power", 32.0, 17.0, cx, |_, _, cx| cx.quit()));
@@ -1654,8 +1564,7 @@ impl Island {
             }));
         }
         page = page.child(grid);
-        page = page.child(self.connection("Tarn", "Like, shuffle, repeat and up next", true, cx));
-        page = page.child(self.connection("Azalea", "Your servers, one click to connect", false, cx));
+        page = page.child(self.connection("Tarn", "Like, shuffle, repeat and up next", cx));
         if !self.note.is_empty() {
             page = page.child(text(self.note.clone(), 11.5, dim()).mx(px(8.0)).mt(px(4.0)));
         }
@@ -1757,8 +1666,8 @@ impl Island {
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| flip(this, cx)))
     }
 
-    fn connection(&self, name: &'static str, hint: &'static str, is_tarn: bool, cx: &mut Context<Self>) -> Div {
-        let linked = if is_tarn { self.tarn.is_some() } else { self.azalea.is_some() };
+    fn connection(&self, name: &'static str, hint: &'static str, cx: &mut Context<Self>) -> Div {
+        let linked = self.tarn.is_some();
         div()
             .mt(px(8.0))
             .ml(px(8.0))
@@ -1775,77 +1684,15 @@ impl Island {
             .child(
                 chip(name, if linked { "Disconnect" } else { "Connect" }, cx, move |this, cx| {
                     this.note.clear();
-                    if if is_tarn { this.tarn.is_some() } else { this.azalea.is_some() } {
-                        this.disconnect(is_tarn);
+                    if this.tarn.is_some() {
+                        this.disconnect();
                     } else {
-                        this.note = this.connect(is_tarn);
+                        this.note = this.connect();
                     }
                     cx.notify();
                 })
                 .w(px(96.0)),
             )
-    }
-
-    fn azalea_page(&self, cx: &mut Context<Self>) -> Div {
-        let open = chip("open-azalea", "Open Azalea", cx, |this, cx| {
-            if !services::tell_azalea("show") && !launch(&["azalea"]) {
-                this.azalea_note = "Azalea was not found.".into();
-            }
-            cx.notify();
-        })
-        .px(px(14.0));
-        let mut page = div()
-            .id(("azalea", self.page_turn))
-            .flex()
-            .flex_col()
-            .px(px(16.0))
-            .pt(px(4.0))
-            .pb(px(14.0))
-            .child(div().flex().items_center().justify_between().child(self.header("Azalea servers", cx)).child(open))
-            .child(text(self.azalea_note.clone(), 12.0, dim()).mx(px(8.0)).my(px(4.0)));
-        if let Hosts::List(list) = &self.hosts {
-            let mut grid = div().flex().flex_wrap();
-            for (i, host) in list.iter().take(10).enumerate() {
-                let (a, b) = (host.clone(), host.clone());
-                grid = grid.child(
-                    div()
-                        .id(("host", i))
-                        .w(px((WIDE - 32.0) / 2.0 - 6.0))
-                        .m(px(3.0))
-                        .h(px(44.0))
-                        .px(px(8.0))
-                        .rounded(px(9.0))
-                        .bg(raised())
-                        .border_2()
-                        .border_color(gpui::transparent_black())
-                        .hover(|s| s.border_color(hover()))
-                        .active(|s| s.opacity(0.65))
-                        .cursor_pointer()
-                        .flex()
-                        .flex_col()
-                        .justify_center()
-                        .child(text(host.name.clone(), 13.0, ink()).truncate())
-                        .child(text(format!("{}@{}", host.user, host.address), 11.0, dim()).truncate())
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.connect_host(&a);
-                            cx.notify();
-                        }))
-                        .on_mouse_up(
-                            MouseButton::Right,
-                            cx.listener(move |this, _, _, cx| {
-                                this.copy_ssh(&b);
-                                cx.notify();
-                            }),
-                        ),
-                );
-            }
-            page = page.child(grid);
-        }
-        div().child(page.with_animation(
-            ("azalea-in", self.page_turn),
-            Animation::new(Duration::from_millis(320)).with_easing(gpui::ease_out_quint()),
-            |el, t| el.opacity(t).left(px(40.0 * (1.0 - t))),
-        ))
     }
 }
 
