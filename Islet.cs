@@ -42,14 +42,16 @@ partial class Islet : Window
     readonly TextBlock timerText = Text("00:00", 34, Dim), timerNote = Text("Pick a length", 12, Dim), battery = Text("", 12, Dim);
     readonly Grid body = new Grid(), track = new Grid();
     readonly Border fill = new Border();
-    readonly Glass glass = new Glass((int)Wide + 60, 560);
+    readonly Glass glass = new Glass((int)Wide + 60, 680);
     readonly ScaleTransform bodyScale = new ScaleTransform(1, 1);
     double wide = Small, tall = Bar, wideSpeed, tallSpeed, wideGoal = Small, tallGoal = Bar, openTall = 360;
     bool moving;
     TimeSpan lastStep;
     Grid root;
     // Banner: the short pop-up for a new song (1) or a volume change (2).
-    const int None = 0, Song = 1, Volume = 2;
+    const int None = 0, Song = 1, Volume = 2, Keys = 3;
+    readonly TextBlock hudKey = Text("", 13, Ink);
+    Grid hudLane;
     int banner, pulses, beats;
     string announced;
     float lastLevel = -1; bool lastMuted; double loudest = 0.02;
@@ -102,7 +104,7 @@ partial class Islet : Window
         glass.Off = !prefs.Glass; glass.Clear = prefs.Clear;
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent;
         Topmost = true; ShowInTaskbar = false; ShowActivated = false; ResizeMode = ResizeMode.NoResize;
-        Width = Wide + 60; Height = 560; Top = 0; Left = (SystemParameters.PrimaryScreenWidth - Width) / 2;
+        Width = Wide + 60; Height = 680; Top = 0; Left = (SystemParameters.PrimaryScreenWidth - Width) / 2;
         FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI");
         UseLayoutRounding = true;
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
@@ -150,6 +152,7 @@ partial class Islet : Window
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top });
         root.Children.Add(shell);
         Content = root;
+        WatchPointer();
 
         shell.MouseEnter += delegate { intent.Start(); };
         shell.MouseLeave += delegate { intent.Stop(); };
@@ -259,6 +262,7 @@ partial class Islet : Window
         stack.Children.Add(hero);
         BuildLyrics(stack);
         BuildTarnRow(stack);
+        BuildStats(stack);
 
         var cards = new Grid { Margin = new Thickness(0, 14, 0, 0) };
         cards.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
@@ -279,12 +283,16 @@ partial class Islet : Window
         }
         presets.Children.Add(IconButton("stop", "Stop timer", 32, 16, () => { timerEnd = null; Refresh(); }));
         timer.Children.Add(presets);
-        cards.Children.Add(CardOf(timer));
+        var timerCard = CardOf(timer);
+        timerCard.MouseWheel += (s, e) => { Wheel(e.Delta); e.Handled = true; };
+        timerCard.ToolTip = "Scroll to add or remove a minute.";
+        cards.Children.Add(timerCard);
 
         var clipCard = CardOf(clips);
         Grid.SetColumn(clipCard, 2);
         cards.Children.Add(clipCard);
         stack.Children.Add(cards);
+        BuildShelf(stack);
         ShowClips(null);
 
         var foot = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
@@ -347,7 +355,7 @@ partial class Islet : Window
     {
         if (open == expanded) return;
         expanded = open;
-        if (open) { ClearBanner(); FadeIn(top); glass.Open = true; root.Visibility = Visibility.Visible; }
+        if (open) { ClearBanner(); FadeIn(top); glass.Open = true; root.Visibility = Visibility.Visible; Opacity = 1; }
         if (timerEnd == null) glance.Text = Headline();
         if (open) { body.Visibility = Visibility.Visible; watch.Start(); ShowPage(mainPage); openTall = OpenHeight(); PollTarn(); }
         else { watch.Stop(); Keyboard.ClearFocus(); }
@@ -466,6 +474,8 @@ partial class Islet : Window
         glance.Foreground = left != null ? accent : Ink;
         if (++beats % 4 == 0) EnsureWidget();
         UpdateWidget();
+        HideForFullscreen();
+        ReadStats();
         bars.Visibility = playing ? Visibility.Visible : Visibility.Collapsed;
         clock.Visibility = playing && !expanded ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -488,7 +498,10 @@ partial class Islet : Window
         hudValue.Width = 44; hudValue.TextAlignment = TextAlignment.Right; hudValue.Margin = new Thickness(10, 0, 16, 0);
         DockPanel.SetDock(hudValue, Dock.Right);
         hud.Children.Add(hudValue);
-        var level = new Grid { Width = Lane, Height = 6, VerticalAlignment = VerticalAlignment.Center };
+        var level = hudLane = new Grid { Width = Lane, Height = 6, VerticalAlignment = VerticalAlignment.Center };
+        hudKey.Visibility = Visibility.Collapsed;
+        DockPanel.SetDock(hudKey, Dock.Left);
+        hud.Children.Add(hudKey);
         level.Children.Add(new Border { Background = Raised, CornerRadius = new CornerRadius(3) });
         hudFill.Background = accent; hudFill.CornerRadius = new CornerRadius(3);
         hudFill.HorizontalAlignment = HorizontalAlignment.Left;
@@ -501,17 +514,21 @@ partial class Islet : Window
 
     void ShowBanner(int kind)
     {
-        if (expanded || (kind == Song && !prefs.SongPopup) || (kind == Volume && !prefs.VolumePopup)) return;
+        if (expanded || (kind == Song && !prefs.SongPopup) || (kind == Volume && !prefs.VolumePopup) || (kind == Keys && !prefs.KeyPopup)) return;
         banner = kind;
         glass.Open = true;
         root.Visibility = Visibility.Visible;
         top.Visibility = Visibility.Hidden;
         song.Visibility = kind == Song ? Visibility.Visible : Visibility.Collapsed;
-        hud.Visibility = kind == Volume ? Visibility.Visible : Visibility.Collapsed;
+        hud.Visibility = kind == Song ? Visibility.Collapsed : Visibility.Visible;
+        hudIcon.Visibility = hudValue.Visibility = hudLane.Visibility = kind == Volume ? Visibility.Visible : Visibility.Collapsed;
+        hudKey.Visibility = kind == Keys ? Visibility.Visible : Visibility.Collapsed;
+        hudKey.Margin = new Thickness(20, 0, 20, 0);
         FadeIn(kind == Song ? (UIElement)song : hud);
         if (kind == Song) { bannerTitle.Text = title.Text; bannerArtist.Text = artist.Text; }
         bannerTimer.Stop();
         bannerTimer.Interval = TimeSpan.FromSeconds(kind == Song ? 3 : 1.4);
+        hudKey.HorizontalAlignment = HorizontalAlignment.Center;
         bannerTimer.Start();
         MoveTo(kind == Song ? song.Width : hud.Width, kind == Song ? song.Height : Bar);
     }
@@ -557,6 +574,8 @@ partial class Islet : Window
         if (glass.Tint != accent.Color) { glass.Tint = accent.Color; if (!moving) Paint(); }
 
         if (++pulses % 3 != 0) return;
+        WatchLockKeys();
+        FollowMouse();
         float level; bool muted;
         if (!audio.TryVolume(out level, out muted)) { lastLevel = -1; return; }
         bool changed = lastLevel >= 0 && (Math.Abs(level - lastLevel) > 0.004 || muted != lastMuted);

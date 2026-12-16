@@ -10,11 +10,12 @@ using Microsoft.Win32;
 
 partial class Islet
 {
-    // Every field is saved as name=True or name=False.
+    // Every field is saved as name=value.
     class Prefs
     {
         public bool Glass = true, Clear = false, CoverColor = true, SongPopup = true, VolumePopup = true,
-            Clipboard = true, Lyrics = true, LyricsInPill = true, Screenshots = true, InTaskbar = false, Spectrum = true;
+            Clipboard = true, Lyrics = true, LyricsInPill = true, Screenshots = true, InTaskbar = false, Spectrum = true, HideFullscreen = true, Stats = true, Shelf = true, KeyPopup = true;
+        public string Monitor = ""; // empty for the main screen, "mouse", or a device name
     }
 
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -37,7 +38,9 @@ partial class Islet
                 var parts = line.Split('=');
                 var field = typeof(Prefs).GetField(parts[0]);
                 bool value;
-                if (field != null && parts.Length == 2 && bool.TryParse(parts[1], out value)) field.SetValue(prefs, value);
+                if (field == null || parts.Length != 2) continue;
+                if (field.FieldType == typeof(string)) field.SetValue(prefs, parts[1]);
+                else if (bool.TryParse(parts[1], out value)) field.SetValue(prefs, value);
             }
         }
         catch (IOException) { settingsNote.Text = "Could not read your saved settings. Using the defaults."; }
@@ -105,6 +108,9 @@ partial class Islet
         ApplyAccent();
         if (!prefs.Clipboard) history.Clear();
         ShowClips(null);
+        ShowShelf();
+        statsRow.Visibility = prefs.Stats ? Visibility.Visible : Visibility.Collapsed;
+        HideForFullscreen();
         lyricKey = "?"; // search again, or clear the lines, on the next media read
         if (!prefs.Lyrics || !prefs.LyricsInPill) ShowLyric("", "", "");
         WantLyrics();
@@ -126,6 +132,8 @@ partial class Islet
 
         BuildPicker("Liquid glass", "Classic black", () => prefs.Glass, v => prefs.Glass = v);
         BuildPicker("Top of screen", "In the taskbar", () => !prefs.InTaskbar, v => prefs.InTaskbar = !v);
+        settingsPage.Children.Add(screenRow);
+        BuildScreens();
 
         var switches = new UniformGrid { Columns = 2, Margin = new Thickness(0, 6, 0, 0) };
         Toggle(switches, "Start with Windows", "Open at sign in", StartsWithWindows, SetStartWithWindows);
@@ -138,6 +146,10 @@ partial class Islet
         Toggle(switches, "Lyrics in the pill", "While closed", () => prefs.LyricsInPill, v => { prefs.LyricsInPill = v; ApplyPrefs(); });
         Toggle(switches, "Show in screenshots", "Photos and screen share", () => prefs.Screenshots, v => { prefs.Screenshots = v; ApplyPrefs(); });
         Toggle(switches, "Equalizer by frequency", "Bars go from bass to treble", () => prefs.Spectrum, v => { prefs.Spectrum = v; ApplyPrefs(); });
+        Toggle(switches, "Hide in fullscreen", "Games and films", () => prefs.HideFullscreen, v => { prefs.HideFullscreen = v; ApplyPrefs(); });
+        Toggle(switches, "System readings", "CPU, memory, network", () => prefs.Stats, v => { prefs.Stats = v; ApplyPrefs(); });
+        Toggle(switches, "File shelf", "Drag files in and out", () => prefs.Shelf, v => { prefs.Shelf = v; ApplyPrefs(); });
+        Toggle(switches, "Lock key pop-up", "Caps Lock and Num Lock", () => prefs.KeyPopup, v => { prefs.KeyPopup = v; ApplyPrefs(); });
         settingsPage.Children.Add(switches);
 
         Connection("Tarn", "Like, shuffle, repeat and up next", true);
@@ -208,7 +220,7 @@ partial class Islet
     void Toggle(Panel into, string label, string hint, Func<bool> read, Action<bool> write)
     {
         var slide = new TranslateTransform(read() ? 16 : 0, 0);
-        var knob = new Ellipse { Width = 18, Height = 18, Fill = Brushes.White, HorizontalAlignment = HorizontalAlignment.Left,
+        var knob = new Ellipse { Width = 18, Height = 18, Fill = read() ? Surface : Brushes.White, HorizontalAlignment = HorizontalAlignment.Left,
             Margin = new Thickness(3, 0, 0, 0), RenderTransform = slide };
         var rail = new Border { Width = 40, Height = 24, CornerRadius = new CornerRadius(12), Child = knob,
             Background = read() ? (Brush)accent : Raised, VerticalAlignment = VerticalAlignment.Center };
@@ -228,6 +240,7 @@ partial class Islet
             write(!read());
             bool on = read();
             rail.Background = on ? (Brush)accent : Raised;
+            knob.Fill = on ? Surface : Brushes.White;
             slide.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(on ? 16 : 0, TimeSpan.FromMilliseconds(260))
                 { EasingFunction = new BackEase { Amplitude = 0.5 } });
             Label(button, label + (on ? ", on" : ", off"));
@@ -251,6 +264,7 @@ partial class Islet
     void GoTo(Panel page)
     {
         if (!expanded) return; // a closed island has no page to measure or slide
+        if (page == settingsPage) BuildScreens(); // monitors may have been plugged in
         ShowPage(page);
         var slide = new TranslateTransform();
         page.RenderTransform = slide;

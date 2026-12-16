@@ -6,5 +6,5 @@ $refs = @(
   "$fx\System.Runtime.WindowsRuntime.dll",
   "$md\Windows.Media.winmd", "$md\Windows.Foundation.winmd", "$md\Windows.Storage.winmd"
 ) | ForEach-Object { "/r:$_" }
-& "$fx\csc.exe" /nologo /target:winexe /optimize+ "/win32icon:$PSScriptRoot\islet.ico" "/out:$PSScriptRoot\Islet.exe" $refs "$PSScriptRoot\Islet.cs" "$PSScriptRoot\Glass.cs" "$PSScriptRoot\Audio.cs" "$PSScriptRoot\Icons.cs" "$PSScriptRoot\SettingsPage.cs" "$PSScriptRoot\Services.cs" "$PSScriptRoot\Extras.cs" "$PSScriptRoot\Taskbar.cs" "$PSScriptRoot\Azalea.cs" "$PSScriptRoot\Spectrum.cs"
+& "$fx\csc.exe" /nologo /target:winexe /optimize+ "/win32icon:$PSScriptRoot\islet.ico" "/out:$PSScriptRoot\Islet.exe" $refs "$PSScriptRoot\Islet.cs" "$PSScriptRoot\Glass.cs" "$PSScriptRoot\Audio.cs" "$PSScriptRoot\Icons.cs" "$PSScriptRoot\SettingsPage.cs" "$PSScriptRoot\Services.cs" "$PSScriptRoot\Extras.cs" "$PSScriptRoot\Features.cs" "$PSScriptRoot\Taskbar.cs" "$PSScriptRoot\Azalea.cs" "$PSScriptRoot\Spectrum.cs"
 exit $LASTEXITCODE

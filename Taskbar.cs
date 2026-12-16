@@ -33,7 +33,9 @@ partial class Islet
     // Creates, places or removes the strip to match the setting and the current taskbar.
     void EnsureWidget()
     {
-        var taskbar = FindWindow("Shell_TrayWnd", null);
+        var screen = TargetScreen();
+        placedOn = screen.DeviceName;
+        var taskbar = TaskbarFor(screen);
         if (widget != null && (!prefs.InTaskbar || taskbar != widgetOwner))
         {
             widget.Close();
@@ -73,6 +75,7 @@ partial class Islet
             widgetBody.MouseEnter += delegate { widgetBody.Background = Hex("#22808088"); intent.Start(); };
             widgetBody.MouseLeave += delegate { widgetBody.Background = Hex("#01000000"); intent.Stop(); };
             widgetBody.MouseLeftButtonUp += delegate { if (expanded) Expand(false); else OpenFor(6); };
+            widgetBody.MouseWheel += (s, e) => { MediaKey((byte)(e.Delta > 0 ? 0xAF : 0xAE)); e.Handled = true; };
         }
         widgetTitle.Foreground = ink; widgetLine.Foreground = dim; widgetPlay.Foreground = ink;
 
@@ -88,6 +91,8 @@ partial class Islet
         var handle = helper.EnsureHandle();
         SetWindowLong(handle, -20, GetWindowLong(handle, -20) | 0x80 | 0x08000000); // tool window, never takes focus
         SetWindowDisplayAffinity(handle, prefs.Screenshots ? 0u : 0x11u);
+        widget.AllowDrop = true;
+        widget.DragEnter += OfferDrop;
         var created = widget;
         // Explorer restarting destroys the owner and this window with it; the next tick builds a new one.
         created.Closed += delegate { created.Content = null; if (widget == created) widget = null; };
@@ -110,7 +115,7 @@ partial class Islet
         {
             // Icons on the left: sit just before the notification area.
             var area = FindWindowEx(taskbar, IntPtr.Zero, "TrayNotifyWnd", null);
-            x = GetWindowRect(area, out tray) ? tray.Left * toUnits.M11 - 268 : bar.Right * toUnits.M11 - 600;
+            x = GetWindowRect(area, out tray) ? tray.Left * toUnits.M11 - 268 : bar.Right * toUnits.M11 - 470; // other monitors show only a clock
         }
         else x = left + (ExplorerSetting(@"Explorer\Advanced", "TaskbarDa", 1) == 1 ? 180 : 8); // clear of the Widgets button
 
@@ -128,13 +133,16 @@ partial class Islet
         if (source == null) return;
         var toUnits = source.CompositionTarget.TransformFromDevice;
         var toPixels = source.CompositionTarget.TransformToDevice;
-        double left = (SystemParameters.PrimaryScreenWidth - Width) / 2, top = 0;
+        if (prefs.Monitor == "mouse" && expanded) return; // never jump away while in use
+        var screen = TargetScreen();
+        var all = screen.Bounds;
+        double left = all.Left * toUnits.M11 + (all.Width * toUnits.M11 - Width) / 2, top = all.Top * toUnits.M22;
         Edges bar;
         bool docked = Docked && GetWindowRect(taskbar, out bar);
         if (docked)
         {
-            var area = SystemParameters.WorkArea;
-            left = Math.Max(area.Left, Math.Min(area.Right - Width, widget.Left + widget.Width / 2 - Width / 2));
+            var area = screen.WorkingArea;
+            left = Math.Max(area.Left * toUnits.M11, Math.Min(area.Right * toUnits.M11 - Width, widget.Left + widget.Width / 2 - Width / 2));
             GetWindowRect(taskbar, out bar);
             top = bar.Top * toUnits.M22 - Height;
         }
