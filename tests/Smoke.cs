@@ -39,6 +39,8 @@ partial class Islet
             if ((pixel[0] >> 24) != -1) throw new Exception("Glass centre");
         }
         Console.WriteLine("Glass / positioning / profile fields OK");
+        CheckFullscreen();
+        Console.WriteLine("Fullscreen detection OK");
         const string sums = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  test.zip\n";
         Updater.Verify(new byte[0], sums, "test.zip");
         try { Updater.Verify(new byte[1], sums, "test.zip"); throw new Exception("Bad checksum accepted"); }
@@ -107,5 +109,35 @@ partial class Islet
             if (sessions > 0 && meters == 0) throw new Exception("No per-app meter");
         }
         app.Shutdown();
+    }
+
+    static Seen Win(int left, int top, int right, int bottom, int style, int extra, bool zoomed = false, bool front = false)
+    {
+        var box = System.Drawing.Rectangle.FromLTRB(left, top, right, bottom);
+        return new Seen { Frame = box, Client = box, Style = style, Extra = extra, Zoomed = zoomed, Front = front };
+    }
+
+    static void CheckFullscreen()
+    {
+        var main = new System.Drawing.Rectangle(0, 0, 1920, 1080);
+        var work = new System.Drawing.Rectangle(0, 0, 1920, 1032);
+        var game = Win(0, 0, 1920, 1080, 0x14000000, 0);
+        var chat = Win(-1928, 148, 8, 1196, 0x15CF0000, 0x240100, true, true); // maximised on the other monitor, with focus
+        var browser = Win(-8, -8, 1928, 1040, 0x17CF0000, 0x100, true);
+        var overlay = Win(0, 0, 1920, 1080, unchecked((int)0x94000000), 0x08080080);
+        Expect(true, "game", main, work, game, browser);
+        Expect(true, "game, focus on the other monitor", main, work, chat, game, browser);
+        Expect(true, "game under a small always-on-top window", main, work, Win(100, 100, 600, 500, 0x14CF0000, 0x8), game);
+        Expect(true, "borderless game that keeps its frame", main, work, Win(0, 0, 1920, 1080, 0x14CF0000, 0), browser);
+        Expect(false, "browser over the game", main, work, browser, game);
+        Expect(false, "driver overlay over the desktop", main, work, overlay, browser);
+        Expect(false, "maximised with an auto-hiding taskbar", main, main, Win(0, 0, 1920, 1080, 0x17CF0000, 0x100, true), game);
+        Expect(true, "film in a browser with an auto-hiding taskbar", main, main, Win(0, 0, 1920, 1080, 0x17000000, 0x100, true));
+        Expect(false, "empty desktop", main, work);
+    }
+
+    static void Expect(bool wanted, string what, System.Drawing.Rectangle screen, System.Drawing.Rectangle work, params Seen[] stack)
+    {
+        if (CoveredByGame(stack, screen, work) != wanted) throw new Exception("Fullscreen: " + what);
     }
 }

@@ -99,36 +99,6 @@ partial class Islet
         return button;
     }
 
-    // ---------- fullscreen apps ----------
-
-    bool FullscreenInFront()
-    {
-        var window = GetForegroundWindow();
-        if (window == IntPtr.Zero) return false;
-        var name = new StringBuilder(64);
-        GetClassName(window, name, name.Capacity);
-        var kind = name.ToString();
-        if (kind == "Progman" || kind == "WorkerW" || kind == "Shell_TrayWnd" || kind == "XamlExplorerHostIslandWindow") return false;
-        uint owner;
-        GetWindowThreadProcessId(window, out owner);
-        if (owner == Process.GetCurrentProcess().Id) return false;
-        Edges r;
-        if (!GetWindowRect(window, out r)) return false;
-        var all = TargetScreen().Bounds;
-        if (r.Left > all.Left || r.Top > all.Top || r.Right < all.Right || r.Bottom < all.Bottom) return false;
-        // A maximised window with a title bar is ordinary work, not a game or a film.
-        return (GetWindowLong(window, -16) & 0x00C00000) != 0x00C00000;
-    }
-
-    void HideForFullscreen()
-    {
-        bool idle = prefs.HideIdle && title.Text == "Nothing is playing" && timerEnd == null && banner == None;
-        bool hide = !expanded && (silenced || idle || (prefs.HideFullscreen && FullscreenInFront()));
-        Opacity = hide ? 0 : 1;
-        // The taskbar is gone in a fullscreen game, so the strip that sits on it goes too.
-        if (widget != null) widget.Opacity = hide ? 0 : 1;
-    }
-
     // ---------- file shelf ----------
 
     readonly List<string> shelf = new List<string>();

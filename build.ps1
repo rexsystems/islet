@@ -25,7 +25,7 @@ try {
   }
   $sources = @(
     "Islet", "Glass", "Audio", "Icons", "SettingsPage", "Services", "Extras", "Features",
-    "Taskbar", "Spectrum", "Tray", "Tweaks", "Wallpaper", "Profiles", "Updater", "Waveform"
+    "Taskbar", "Spectrum", "Tray", "Tweaks", "Wallpaper", "Profiles", "Updater", "Waveform", "Fullscreen"
   ) | ForEach-Object { "$PSScriptRoot\$_.cs" }
   & "$fx\csc.exe" /nologo /codepage:65001 /optimize+ "/out:$output" $options $refs $sources $stamp
   if ($Test -and $LASTEXITCODE -eq 0) { & $output }

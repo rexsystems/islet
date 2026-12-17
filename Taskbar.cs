@@ -31,7 +31,8 @@ partial class Islet
     readonly ScaleTransform widgetScale = new ScaleTransform(0, 1);
     string[] widgetFlash;
     string widgetShown;
-    DateTime widgetFlashEnd;
+    DateTime widgetFlashEnd, barSeen;
+    string barScreen;
 
     static int ExplorerSetting(string key, string name, int fallback)
     {
@@ -53,6 +54,11 @@ partial class Islet
         }
         placedOn = screen.DeviceName;
         var taskbar = TaskbarFor(screen);
+        // Explorer takes a few seconds to bring its taskbar back after a restart. Wait for it out of sight
+        // instead of jumping to the top of the screen and back.
+        if (taskbar != IntPtr.Zero) { barSeen = DateTime.UtcNow; barScreen = placedOn; }
+        barLost = prefs.InTaskbar && taskbar == IntPtr.Zero && placedOn == barScreen && DateTime.UtcNow - barSeen < TimeSpan.FromSeconds(10);
+        if (barLost) return;
         side = taskbar != IntPtr.Zero && Vertical(taskbar);
         Edges rect;
         barLeft = side && GetWindowRect(taskbar, out rect) && rect.Left < screen.Bounds.Left + screen.Bounds.Width / 2;
@@ -61,8 +67,9 @@ partial class Islet
         barOnTop = taskbar != IntPtr.Zero && AtTop(taskbar, screen);
         if (widget != null && (!prefs.InTaskbar || taskbar != widgetOwner))
         {
-            widget.Close();
+            var old = widget;
             widget = null;
+            old.Close();
         }
         if (prefs.InTaskbar && taskbar != IntPtr.Zero)
         {
@@ -129,8 +136,8 @@ partial class Islet
         widget.DragEnter += OfferDrop;
         var created = widget;
         // Explorer restarting destroys the owner and this window with it; the next tick builds a new one.
-        created.Closed += delegate { created.Content = null; if (widget == created) widget = null; };
-        created.Show();
+        created.Closed += delegate { created.Content = null; if (widget == created) { widget = null; barLost = prefs.InTaskbar; } };
+        if (!away) created.Show();
         UpdateWidget();
     }
 

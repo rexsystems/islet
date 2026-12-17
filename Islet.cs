@@ -186,7 +186,7 @@ partial class Islet : Window
         var tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         tick.Tick += delegate { Refresh(); };
         tick.Start();
-        Loaded += delegate { StartGlass(); TrackBarPosition(); StartUpdates(); Paint(); ReadClipboard(); Refresh(); EnsureWidget(); };
+        Loaded += delegate { StartGlass(); TrackBarPosition(); StartUpdates(); Paint(); ReadClipboard(); Refresh(); EnsureWidget(); WatchFullscreen(); };
         bannerTimer.Tick += delegate { HideBanner(); };
         pulse.Tick += delegate { Pulse(); };
         pulse.Start();
@@ -403,10 +403,10 @@ partial class Islet : Window
     {
         if (open == expanded) return;
         expanded = open;
-        if (open) { ClearBanner(); FadeIn(top); glass.Open = true; root.Visibility = Visibility.Visible; Opacity = 1; }
+        if (open) { ClearBanner(); FadeIn(top); glass.Open = true; root.Visibility = Visibility.Visible; HideForFullscreen(); }
         if (timerEnd == null) glance.Text = Headline();
         if (open) { body.Visibility = Visibility.Visible; watch.Start(); ShowPage(mainPage); openTall = OpenHeight(); PollTarn(); }
-        else { watch.Stop(); Keyboard.ClearFocus(); }
+        else { closedAt = DateTime.UtcNow; watch.Stop(); Keyboard.ClearFocus(); }
         UpdateClock();
         MoveTo(open ? Wide : PillWidth(), open ? openTall : Bar);
     }
@@ -489,7 +489,7 @@ partial class Islet : Window
         previous.Stopped = true;
         int w = (int)Math.Round(600 * factor), h = (int)Math.Round(680 * factor);
         glass = new Glass(w, h, factor) { Open = expanded || banner != None, Off = !prefs.Glass,
-            Clear = prefs.Clear, Tint = accent.Color, Tinted = glass.Tinted, Captured = glass.Captured };
+            Clear = prefs.Clear, Tint = accent.Color, Tinted = glass.Tinted, Captured = glass.Captured, Paused = away };
         glass.TopPill = !Docked;
         if (glass.Open && glass.Captured) glass.KeepBackground(previous);
         glassLayer.Source = glass.Surface;
@@ -584,7 +584,7 @@ partial class Islet : Window
 
     void ShowBanner(int kind)
     {
-        if (expanded || (kind == Song && !prefs.SongPopup) || (kind == Volume && !prefs.VolumePopup) || (kind == Keys && !prefs.KeyPopup)) return;
+        if (expanded || silenced || gameOver || (kind == Song && !prefs.SongPopup) || (kind == Volume && !prefs.VolumePopup) || (kind == Keys && !prefs.KeyPopup)) return;
         banner = kind;
         glass.Open = true;
         root.Visibility = Visibility.Visible;
@@ -658,8 +658,10 @@ partial class Islet : Window
             var session = media.GetCurrentSession();
             current = session;
             playerId = session == null ? "" : session.SourceAppUserModelId;
-            if (session == null) { Idle("Start music or a video in any app."); return; }
+            if (session == null) { if (!Between()) Idle("Start music or a video in any app."); return; }
             var info = await Wait(session.TryGetMediaPropertiesAsync());
+            if (string.IsNullOrEmpty(info.Title)) { if (Between()) return; }
+            else quietSince = null;
             var before = title.Text;
             title.Text = string.IsNullOrEmpty(info.Title) ? "Untitled track" : info.Title;
             if (title.Text != before) { FadeIn(title); FadeIn(artist); }
@@ -690,15 +692,26 @@ partial class Islet : Window
             var key = title.Text + "|" + artist.Text;
             bool fresh = key != coverKey;
             if (fresh) { coverKey = key; coverUntil = DateTime.Now.AddSeconds(20); }
-            if (info.Thumbnail == null) { if (fresh || coverSum != 0) ClearCover(); }
+            // The last cover stays up for two seconds, long enough for most players to send the next one.
+            if (info.Thumbnail == null) { if (coverSum == 0 ? fresh : DateTime.Now > coverUntil.AddSeconds(-18)) ClearCover(); }
             else if (fresh || coverSum == 0 || DateTime.Now < coverUntil || ++coverBeat % 20 == 0) await ReadCover(info.Thumbnail);
         }
         catch (Exception)
         {
             media = null;
-            Idle("Windows did not return media details. Retrying.");
+            if (!Between()) Idle("Windows did not return media details. Retrying.");
         }
         finally { reading = false; }
+    }
+
+    DateTime? quietSince;
+
+    // Players vanish for a moment between songs. Keep the last one on show for three seconds before calling it idle.
+    bool Between()
+    {
+        if (title.Text == "Nothing is playing") return false;
+        if (quietSince == null) quietSince = DateTime.UtcNow;
+        return DateTime.UtcNow - quietSince.Value < TimeSpan.FromSeconds(3);
     }
 
     static void FadeIn(UIElement target)
@@ -763,25 +776,39 @@ partial class Islet : Window
 
     async Task ReadCover(IRandomAccessStreamReference source)
     {
-        var stream = await Wait(source.OpenReadAsync());
-        var reader = new DataReader(stream.GetInputStreamAt(0));
-        var size = (uint)stream.Size;
-        await Wait<uint>(reader.LoadAsync(size));
-        var bytes = new byte[size];
-        reader.ReadBytes(bytes);
+        byte[] bytes;
+        try
+        {
+            var stream = await Wait(source.OpenReadAsync());
+            var reader = new DataReader(stream.GetInputStreamAt(0));
+            var size = (uint)stream.Size;
+            await Wait<uint>(reader.LoadAsync(size));
+            bytes = new byte[size];
+            reader.ReadBytes(bytes);
+        }
+        catch (Exception) { return; } // the player is still writing it; the next read tries again
 
         int sum = unchecked((int)2166136261);
         foreach (var b in bytes) sum = unchecked((sum ^ b) * 16777619);
         if (sum == 0) sum = 1;
         if (sum == coverSum) return; // same picture as before
-        coverSum = sum;
 
         var image = new BitmapImage();
-        image.BeginInit();
-        image.CacheOption = BitmapCacheOption.OnLoad;
-        image.DecodePixelHeight = 240;
-        image.StreamSource = new System.IO.MemoryStream(bytes);
-        image.EndInit();
+        try
+        {
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.DecodePixelHeight = 240;
+            image.StreamSource = new System.IO.MemoryStream(bytes);
+            image.EndInit();
+        }
+        catch (Exception)
+        {
+            // A broken picture must not take the song down with it.
+            if (coverSum != 0 && DateTime.Now > coverUntil.AddSeconds(-18)) ClearCover();
+            return;
+        }
+        coverSum = sum;
 
         wallpaperCover = bytes;
         var brush = new ImageBrush(image) { Stretch = Stretch.UniformToFill };

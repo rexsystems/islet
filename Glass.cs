@@ -30,7 +30,7 @@ class Glass
     Int32Rect drawn;
 
     readonly double scale;
-    public volatile bool Stopped;
+    public volatile bool Stopped, Paused;
     public Glass(int width, int height, double scale = 1)
     {
         this.scale = scale;
@@ -86,7 +86,7 @@ class Glass
             {
                 bool self = Captured;
                 Thread.Sleep(self ? 300 : Open ? 40 : 200);
-                if (Stopped || Off) continue;
+                if (Stopped || Off || Paused) continue;
                 // While the island is in its own captures, refresh only when closed.
                 closedFor = self && Open ? 0 : closedFor + 1;
                 if (self && closedFor < 2) continue;
